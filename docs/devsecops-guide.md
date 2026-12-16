@@ -1,0 +1,452 @@
+# DevSecOps Guide
+## End-to-End Enterprise Implementation
+
+**Version:** 0.2 | **Status:** Bootstrap completed; Azure DevOps integration pending
+
+## 1. Purpose and architecture
+
+Build a reproducible Azure DevSecOps platform using GitHub, Azure DevOps YAML pipelines, Terraform, AKS, ACR, Key Vault, Docker, Helm, SonarQube, Trivy, Prometheus, Grafana and Azure Monitor. The sample application will use FastAPI, a frontend and PostgreSQL. This is a learning environment, not a production-certified landing zone.
+
+Design Dev and Prod together, deploy Dev first. Use reusable Terraform modules, separate state, federated pipeline identities and build-once/deploy-many image digests. Keep the monthly subscription budget at INR 2,000 for the lab; budget alerts are not spending caps. AKS may exceed this budget if left running.
+
+| Network | Dev | Prod (planned) |
+|---|---|---|
+| VNet | 10.10.0.0/16 | 10.20.0.0/16 |
+| AKS subnet | 10.10.1.0/24 | 10.20.1.0/24 |
+| Pod CIDR | 10.100.0.0/16 | 10.101.0.0/16 |
+| Service CIDR | 10.200.0.0/16 | 10.201.0.0/16 |
+| DNS service IP | 10.200.0.10 | 10.201.0.10 |
+| API access | Restricted public, solution pending | Private |
+
+Reserve 10.0.0.0/16 for a future hub. Plan Azure CNI Overlay with Cilium, Entra RBAC, no public node IPs, workload identity and network policies. Private endpoints, WAF, HA and DR are production design tasks. Do not expose the AKS API to all IPs as a workaround for hosted-agent access.
+
+## 2. Prerequisites
+
+Use a personal Azure subscription, GitHub account and macOS terminal. Install missing tools with Homebrew (adapt for other operating systems):
+
+```bash
+brew install git azure-cli terraform kubectl helm python trivy
+brew install --cask docker
+```
+
+Verify installed versions; start Docker Desktop before testing its engine.
+
+```bash
+git --version
+az version
+terraform version
+docker version
+kubectl version --client
+helm version
+python3 --version
+trivy --version
+```
+
+The original lab used Azure CLI 2.90.0, Terraform 1.16.1, Docker 29.4.3, kubectl 1.36.1, Helm 4.2.0 and Python 3.13.9. These are recorded lab versions, not mandatory minimums. Check AKS/client compatibility before deployment.
+
+## 3. Phase 1 — GitHub repository
+
+Create an empty GitHub repository named `enterprise-devsecops-azure-aks`. Public visibility was chosen for the portfolio lab; never commit credentials or state. Authenticate Git using your approved GitHub method.
+
+```bash
+mkdir -p ~/Devsecops-projects/enterprise-devsecops-azure-aks
+cd ~/Devsecops-projects/enterprise-devsecops-azure-aks
+git init -b main
+mkdir -p app/{backend,frontend} terraform/{bootstrap,modules,environments/{dev,prod}} helm pipelines monitoring docs/security
+```
+
+Create `.gitignore`:
+
+```gitignore
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+!*.example.tfvars
+*.tfplan
+crash*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+secrets.yaml
+secrets.yml
+kubeconfig
+kubeconfig.yaml
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+build/
+.vscode/
+.idea/
+.DS_Store
+*.log
+coverage/
+.coverage
+reports/
+```
+
+Create a README describing the project and stack. Git does not track empty directories; add `.gitkeep` where a placeholder is needed. Track `.terraform.lock.hcl`.
+
+```bash
+git add .gitignore README.md
+# Add any intentional .gitkeep files separately.
+git commit -m "chore: initialize enterprise DevSecOps project structure"
+git remote add origin https://github.com/YOUR_USERNAME/enterprise-devsecops-azure-aks.git
+git push -u origin main
+```
+
+Use `vi filename` to edit files: `i` to insert, Esc then `:wq` to save. To replace a file, Esc, `:%d`, Enter, then `i` and paste.
+
+## 4. Phase 2 — Terraform bootstrap
+
+### 4.1 Authenticate and choose subscription
+
+```bash
+az login --use-device-code
+az account set --subscription "Azure subscription 1"
+az account show --query '{Name:name,State:state,Default:isDefault}' -o table
+export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+az ad signed-in-user show --query id -o tsv
+```
+
+Use your own subscription name. Complete MFA. If cached authentication fails, use `az logout`, `az account clear`, then `az login --tenant YOUR_TENANT_ID --use-device-code`. The subscription ID selects the target; the Entra user object ID identifies the RBAC principal. Neither authenticates on its own. The bootstrap operator needs permissions to create resources, budget, locks and role assignments. Verify billing currency in Cost Management before choosing the budget amount.
+
+### 4.2 Create the Terraform configuration
+
+```bash
+cd ~/Devsecops-projects/enterprise-devsecops-azure-aks/terraform/bootstrap
+```
+
+Create `providers.tf`:
+
+```hcl
+terraform {
+  required_version = ">= 1.10.0, < 2.0.0"
+  required_providers {
+    azurerm = {
+      source = "hashicorp/azurerm"
+      version = "~> 4.0"
+    }
+  }
+}
+provider "azurerm" {
+  features {}
+  storage_use_azuread = true
+}
+```
+
+Create `variables.tf`:
+
+```hcl
+variable "project_name" {
+  type = string
+  default = "devsecops"
+}
+variable "location" {
+  type = string
+  default = "centralindia"
+}
+variable "resource_group_name" {
+  type = string
+  default = "rg-devsecops-tfstate-ci"
+}
+variable "storage_account_name" {
+  type = string
+  validation {
+    condition = can(regex("^[a-z0-9]{3,24}$", var.storage_account_name))
+    error_message = "Use 3 to 24 lowercase letters or numbers."
+  }
+}
+variable "state_containers" {
+  type = set(string)
+  default = ["bootstrap", "dev", "prod"]
+}
+variable "monthly_budget" {
+  type = number
+  validation {
+    condition = var.monthly_budget > 0
+    error_message = "Budget must be positive."
+  }
+}
+variable "budget_alert_emails" {
+  type = list(string)
+  sensitive = true
+  validation {
+    condition = length(var.budget_alert_emails) > 0
+    error_message = "Provide at least one email."
+  }
+}
+variable "tags" {
+  type = map(string)
+  default = {
+    Project = "Enterprise-DevSecOps"
+    Environment = "Shared"
+    ManagedBy = "Terraform"
+    Purpose = "Platform-Foundation"
+  }
+}
+variable "budget_start_date" {
+  type = string
+}
+variable "bootstrap_admin_object_id" {
+  type = string
+}
+```
+
+Create `main.tf`:
+
+```hcl
+data "azurerm_subscription" "current" {}
+resource "azurerm_consumption_budget_subscription" "monthly" {
+  name = "budget-devsecops-monthly"
+  subscription_id = data.azurerm_subscription.current.id
+  amount = var.monthly_budget
+  time_grain = "Monthly"
+  time_period {
+    start_date = var.budget_start_date
+  }
+  dynamic "notification" {
+    for_each = toset([50, 75, 90, 100])
+    content {
+      enabled = true
+      threshold = notification.value
+      operator = "GreaterThanOrEqualTo"
+      threshold_type = "Actual"
+      contact_emails = var.budget_alert_emails
+    }
+  }
+}
+resource "azurerm_resource_group" "tfstate" {
+  name = var.resource_group_name
+  location = var.location
+  tags = var.tags
+}
+resource "azurerm_storage_account" "tfstate" {
+  name = var.storage_account_name
+  resource_group_name = azurerm_resource_group.tfstate.name
+  location = azurerm_resource_group.tfstate.location
+  account_kind = "StorageV2"
+  account_tier = "Standard"
+  account_replication_type = "ZRS"
+  https_traffic_only_enabled = true
+  min_tls_version = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  shared_access_key_enabled = false
+  default_to_oauth_authentication = true
+  public_network_access_enabled = true
+  infrastructure_encryption_enabled = true
+  network_rules {
+    default_action = "Allow"
+    bypass = ["None"]
+  }
+  blob_properties {
+    versioning_enabled = true
+    delete_retention_policy { days = 14 }
+    container_delete_retention_policy { days = 14 }
+  }
+  lifecycle { prevent_destroy = true }
+  tags = var.tags
+}
+resource "azurerm_storage_container" "tfstate" {
+  for_each = var.state_containers
+  name = each.value
+  storage_account_id = azurerm_storage_account.tfstate.id
+  container_access_type = "private"
+}
+resource "azurerm_role_assignment" "bootstrap_state_access" {
+  scope = azurerm_storage_container.tfstate["bootstrap"].id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id = var.bootstrap_admin_object_id
+}
+resource "azurerm_management_lock" "tfstate" {
+  name = "lock-terraform-state-storage"
+  scope = azurerm_storage_account.tfstate.id
+  lock_level = "CanNotDelete"
+  notes = "Protects critical Terraform state infrastructure from accidental deletion."
+  depends_on = [azurerm_storage_container.tfstate, azurerm_role_assignment.bootstrap_state_access]
+}
+```
+
+Create `outputs.tf`:
+
+```hcl
+output "resource_group_name" { value = azurerm_resource_group.tfstate.name }
+output "storage_account_name" { value = azurerm_storage_account.tfstate.name }
+output "storage_account_id" { value = azurerm_storage_account.tfstate.id }
+output "state_container_names" {
+  value = { for name, container in azurerm_storage_container.tfstate : name => container.name }
+}
+output "state_container_ids" {
+  value = { for name, container in azurerm_storage_container.tfstate : name => container.id }
+}
+output "storage_blob_endpoint" { value = azurerm_storage_account.tfstate.primary_blob_endpoint }
+output "monthly_budget_amount" { value = var.monthly_budget }
+output "budget_name" { value = azurerm_consumption_budget_subscription.monthly.name }
+```
+
+Create `terraform.example.tfvars` (tracked template):
+
+```hcl
+project_name = "devsecops"
+location = "centralindia"
+resource_group_name = "rg-devsecops-tfstate-ci"
+storage_account_name = "replacewithuniquename123"
+state_containers = ["bootstrap", "dev", "prod"]
+monthly_budget = 2000
+budget_alert_emails = ["your-email@example.com"]
+budget_start_date = "2026-12-01T00:00:00Z"
+bootstrap_admin_object_id = "00000000-0000-0000-0000-000000000000"
+tags = {
+  Project = "Enterprise-DevSecOps"
+  Environment = "Shared"
+  ManagedBy = "Terraform"
+  Purpose = "Platform-Foundation"
+}
+```
+
+```bash
+cp terraform.example.tfvars terraform.tfvars
+chmod 600 terraform.tfvars
+vi terraform.tfvars
+```
+
+Replace storage name with a globally unique name, email and object ID with actual values, and budget date with the first day of the applicable month in UTC. Adjust amount for billing currency. Do not commit the actual file. Verify ZRS support in your region. The initial bootstrap must use local state: do not create backend.tf yet.
+
+### 4.3 Validate and scan
+
+```bash
+terraform fmt
+terraform init
+terraform validate
+terraform providers
+trivy config --tf-vars terraform.tfvars --skip-dirs .terraform .
+```
+
+Checkov was evaluated then removed to simplify tooling. Trivy and SonarQube are the chosen scanners. The initial scan reported six findings; infrastructure encryption was added and the next scan reported five. Exact remaining IDs were not independently revalidated. The documented findings are AZU-0012 (public network), AZU-0010 (trusted services bypass), AZU-0057 (logging), AZU-0060 (CMK), AZU-0058 (geo redundancy). Record exceptions in `docs/security/terraform-security-exceptions.md`. Public storage networking is a lab-only exception for hosted agents, not production approval. Entra authentication and private containers do not make the endpoint private. Do not blanket-ignore findings; future CI must explicitly gate failures and govern exceptions. Trivy's default exit status is not a security gate.
+
+### 4.4 Plan and apply
+
+```bash
+terraform plan -out=bootstrap.tfplan
+terraform apply bootstrap.tfplan
+terraform state list
+```
+
+Review the plan before apply. Original lab: eight resources added (budget, RG, storage, three containers, RBAC, lock). Budget alerts at 50/75/90/100 percent. State contains sensitive values even when output is masked. Keep plans private. A CanNotDelete lock protects management-plane deletion, not blob data-plane deletion; it can also complicate role assignment removal.
+
+### 4.5 Troubleshooting recorded during implementation
+
+- Duplicate tags in tfvars: replace duplicate assignments with one map.
+- Deprecated container `resource_manager_id`: use `id` with the provider version used in this lab; revalidate and replan.
+- Lock creation failed with `HTTP response was nil; connection may have been reset`. Seven resources were already in state. Inspect state and Azure lock list, then create a fresh plan. The retry created only the lock. Do not blindly rerun stale plans or recreate successful resources.
+- RBAC may take time to propagate. Check data-plane access before migrating state.
+
+### 4.6 Verify Azure resources
+
+```bash
+SA="YOUR_ACTUAL_STORAGE_ACCOUNT"
+RG="rg-devsecops-tfstate-ci"
+az storage account show -n "$SA" -g "$RG" --query '{Name:name,Location:location,SKU:sku.name,Status:provisioningState,SharedKeyAccess:allowSharedKeyAccess,PublicBlobAccess:allowBlobPublicAccess,InfrastructureEncryption:encryption.requireInfrastructureEncryption,MinimumTLS:minimumTlsVersion}' -o table
+az lock list --resource-group "$RG" --resource-name "$SA" --resource-type Microsoft.Storage/storageAccounts -o table
+az storage blob list --account-name "$SA" --container-name bootstrap --auth-mode login -o json
+```
+
+Expected: Standard_ZRS, Succeeded, shared key false, public blob access false, infrastructure encryption true, TLS1_2, lock present, successful authenticated blob listing. Before migration the container should be empty. Check budget and three containers in Azure portal.
+
+### 4.7 Migrate to remote state
+
+```bash
+cp terraform.tfstate terraform.tfstate.pre-migration.backup
+chmod 600 terraform.tfstate.pre-migration.backup
+```
+
+Create `backend.tf` only after storage and RBAC are verified:
+
+```hcl
+terraform {
+  backend "azurerm" {
+    resource_group_name = "rg-devsecops-tfstate-ci"
+    storage_account_name = "YOUR_ACTUAL_STORAGE_ACCOUNT"
+    container_name = "bootstrap"
+    key = "bootstrap.tfstate"
+    use_azuread_auth = true
+  }
+}
+```
+
+Replace the storage name. Run:
+
+```bash
+export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+terraform init -migrate-state
+```
+
+Confirm migration when prompted. Verify:
+
+```bash
+az storage blob list --account-name "$SA" --container-name bootstrap --auth-mode login --query '[].{Name:name,Size:properties.contentLength,LastModified:properties.lastModified}' -o table
+terraform state list
+terraform plan -lock-timeout=60s
+```
+
+Expected: nonempty bootstrap.tfstate blob, eight managed resources plus subscription data source, no changes. Protect the local backup and remove it according to your retention policy after validation. Never delete the remote state as cleanup. Dev and Prod containers are reserved; their pipelines will require separate RBAC grants.
+
+### 4.8 Commit bootstrap
+
+```bash
+cd ~/Devsecops-projects/enterprise-devsecops-azure-aks
+git check-ignore -v terraform/bootstrap/terraform.tfvars terraform/bootstrap/terraform.tfstate terraform/bootstrap/terraform.tfstate.pre-migration.backup terraform/bootstrap/bootstrap.tfplan terraform/bootstrap/.terraform/
+git status --short --untracked-files=all
+git add docs/security/terraform-security-exceptions.md terraform/bootstrap/.terraform.lock.hcl terraform/bootstrap/backend.tf terraform/bootstrap/main.tf terraform/bootstrap/outputs.tf terraform/bootstrap/providers.tf terraform/bootstrap/terraform.example.tfvars terraform/bootstrap/variables.tf
+git diff --cached --stat
+git --no-pager diff --cached
+```
+
+Review all staged content locally for secrets and personal identifiers. Only after review:
+
+```bash
+git commit -m "feat: implement Terraform bootstrap and remote state"
+git push origin main
+git status
+git log -1 --oneline
+```
+
+Original lab milestone: `e7623c9`, clean working tree, HEAD/main/origin/main/origin/HEAD aligned. `origin/HEAD` is a symbolic reference to the remote default branch, not another commit.
+
+## 5. Remaining implementation roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Repository and tools | Completed |
+| 2 | Bootstrap, remote state, budget | Completed; security debt open |
+| 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Pending |
+| 4 | Dev VNet, AKS, ACR, Key Vault, reusable Terraform modules | Pending |
+| 5 | FastAPI, frontend, PostgreSQL, Docker | Pending |
+| 6 | CI, tests, SonarQube, Trivy, immutable images | Pending |
+| 7 | Helm, CD, approvals, rollback | Pending |
+| 8 | Azure Monitor, Prometheus, Grafana, storage diagnostics | Pending |
+| 9 | Security hardening and end-to-end validation | Pending |
+| 10 | Production private connectivity, HA, DR and governance | Pending |
+
+## 6. References and maintenance
+
+- Azure landing zones: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/
+- AKS baseline: https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/containers/aks/baseline-aks
+- Azure Verified Modules: https://azure.github.io/Azure-Verified-Modules/
+- Terraform Azure backend: https://developer.hashicorp.com/terraform/language/backend/azurerm
+
+After each validated milestone, update commands, expected outputs, decisions, troubleshooting, costs, open risks and phase status. Commit documentation with the corresponding implementation or a separate documentation commit. Do not mark future work completed. This edition reconstructs the implementation from the recorded conversation; code examples are functionally intended equivalents with shortened descriptions and generic placeholders, not an independently tested copy of the repository. Check the committed code for exact implementation details.
