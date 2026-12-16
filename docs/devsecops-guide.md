@@ -1,7 +1,11 @@
 # DevSecOps Guide
 ## End-to-End Enterprise Implementation
 
-**Version:** 0.2 | **Status:** Bootstrap completed; Azure DevOps integration pending
+**Version:** 0.2.1 | **Status:** Bootstrap completed; Azure DevOps integration pending
+
+## How to use this guide
+
+Each phase explains what we built, why we chose it, how to reproduce it, how to validate it, and how to explain it in an interview. Keep implementation steps practical and architecture explanations short. Treat planned features as planned, not as achievements. Use the code blocks as a hands-on reference and the interview sections for revision.
 
 ## 1. Purpose and architecture
 
@@ -45,6 +49,21 @@ trivy --version
 The original lab used Azure CLI 2.90.0, Terraform 1.16.1, Docker 29.4.3, kubectl 1.36.1, Helm 4.2.0 and Python 3.13.9. These are recorded lab versions, not mandatory minimums. Check AKS/client compatibility before deployment.
 
 ## 3. Phase 1 — GitHub repository
+
+### Objective and design decisions
+
+Establish Git as the single source of truth for infrastructure, application code, pipelines and documentation.
+
+| Decision | Why |
+|---|---|
+| GitHub for source control | Version history, collaboration and traceability |
+| Azure DevOps YAML for pipelines (planned) | Reviewable, repeatable automation independent of the source-control platform |
+| Separate bootstrap, modules and environments | Independent lifecycles and reusable infrastructure |
+| Example tfvars in Git | Document inputs without exposing personal configuration |
+| Public portfolio repository | Share learning; enterprise repositories are normally private unless deliberately open |
+| Provider lock file in Git | Consistent provider selections and checksums |
+
+### Implementation
 
 Create an empty GitHub repository named `enterprise-devsecops-azure-aks`. Public visibility was chosen for the portfolio lab; never commit credentials or state. Authenticate Git using your approved GitHub method.
 
@@ -111,7 +130,59 @@ git push -u origin main
 
 Use `vi filename` to edit files: `i` to insert, Esc then `:wq` to save. To replace a file, Esc, `:%d`, Enter, then `i` and paste.
 
+### Validation
+
+```bash
+git status
+git remote -v
+git log -1 --oneline
+```
+
+Expected: clean working tree, correct GitHub remote and initial commit on main. Original initial commit: `8f1fbed`. Git ignores prevent accidental addition of matching untracked files; they do not remove secrets already tracked or guarantee secret detection.
+
+### Interview explanation (30 seconds)
+
+> I established GitHub as the single source of truth and organized the repository by infrastructure, application, pipelines and documentation. I separated shared bootstrap infrastructure from environment deployments and reusable modules. I version-controlled configuration and provider lock files while excluding state, plans and personal variables. Azure DevOps YAML pipelines and protected pull-request workflows are the next automation and governance steps.
+
+| Architect follow-up | Short answer |
+|---|---|
+| Why GitHub with Azure DevOps? | GitHub manages source; Azure DevOps orchestrates delivery. They integrate without duplicating source repositories. |
+| Why separate modules and environments? | Modules encapsulate reusable resources; environment roots define configuration and state boundaries. |
+| Why track the lock file? | It records provider selections and checksums for reproducibility. It does not lock Terraform module versions. |
+| How do you prevent secret leakage? | Exclude sensitive files, review staged changes and enable secret scanning/push protection where available. Those controls are not a substitute for secure secret storage. |
+| What changes for enterprise production? | Private repositories where appropriate, protected branches, required PR reviews, restricted pipeline permissions and audited approvals. These are planned, not validated yet. |
+
 ## 4. Phase 2 — Terraform bootstrap
+
+### Objective and architecture
+
+Create the shared foundation once, then use it for automated Terraform deployments without storing Azure access keys or client secrets.
+
+```text
+Local Terraform + Azure CLI/MFA (initial bootstrap)
+    -> Azure Resource Manager (create resources)
+    -> Entra RBAC (authorize state access)
+    -> Azure Blob Storage (migrate local state)
+         bootstrap/bootstrap.tfstate  [active]
+         dev/dev.tfstate              [planned]
+         prod/prod.tfstate            [planned]
+
+Azure DevOps + WIF (next phase)
+    -> Azure Resource Manager + authorized state container
+```
+
+| Decision | Why / trade-off |
+|---|---|
+| Separate bootstrap root | Shared state infrastructure has a different lifecycle from workloads. |
+| Azure Blob remote state | Central state, blob lease locking and version recovery. |
+| Separate containers | Container-scoped data access; shared account still creates a common failure boundary. |
+| Entra ID and RBAC | No shared storage keys; permissions are scoped to the required container. |
+| ZRS | Zone resilience without cross-region replication; not regional disaster recovery. |
+| Versioning, soft delete and deletion protection | Reduce accidental loss; management locks do not protect blob data-plane deletion. |
+| Public storage endpoint | Lab exception for hosted agents; authenticated access is not network isolation. |
+| Subscription budget | Alerts at INR 1,000/1,500/1,800/2,000; not a hard spending cap. |
+
+
 
 ### 4.1 Authenticate and choose subscription
 
@@ -426,6 +497,26 @@ git log -1 --oneline
 ```
 
 Original lab milestone: `e7623c9`, clean working tree, HEAD/main/origin/main/origin/HEAD aligned. `origin/HEAD` is a symbolic reference to the remote default branch, not another commit.
+
+### 4.9 Interview explanation (60 seconds)
+
+> I designed an independent Terraform bootstrap layer for shared infrastructure. I provisioned an encrypted, zone-redundant Azure Storage account, separate state containers for bootstrap, Dev and Prod, a subscription budget and deletion protection. I used Azure CLI with MFA for the initial deployment, granted container-scoped Blob Data Contributor access and migrated the local state to Azure Blob Storage. I verified the remote state and a no-change plan. For subsequent deployments, the design uses Azure DevOps with Workload Identity Federation. The current lab has a documented public-network exception; private connectivity and production isolation are future hardening steps.
+
+| Architect follow-up | Short answer |
+|---|---|
+| How do you bootstrap a backend that does not exist? | Create it with local state, verify RBAC and migrate using `terraform init -migrate-state`. |
+| How do you prevent concurrent state writes? | The Azure backend uses blob leases for locking. Pipeline concurrency controls should complement this. |
+| Why not use storage keys? | Entra tokens and scoped RBAC avoid distributing account-wide shared keys. |
+| Is Contributor enough for state access? | Not by itself. Management-plane access and blob data-plane permissions are separate. |
+| Why WIF? | Short-lived federated tokens remove the need to store and rotate client secrets. Implementation is pending. |
+| How do you recover state? | Use blob versions and soft delete under a controlled recovery procedure; validate state before further applies. Recovery testing is pending. |
+| What happens if apply fails halfway? | Inspect state and actual resources, then create a fresh plan. Our lock retry followed this approach. |
+| Is the budget a spending limit? | No. Alerts are delayed notifications; manage resource lifecycles and monitor actual cost. |
+| Is this production-ready? | No. Public network access, private agent connectivity, diagnostics, stronger isolation and DR require further work. |
+
+### 4.10 Completion evidence and open risks
+
+Confirmed during the lab: eight managed resources, successful state migration, no-change plan, clean Git working tree and bootstrap commit `e7623c9`. These are recorded implementation results, not a fresh independent audit. WIF, hosted agent entitlement, AKS API connectivity, storage diagnostics and production security remediation remain open. Do not provision production against the current public-network exception.
 
 ## 5. Remaining implementation roadmap
 
