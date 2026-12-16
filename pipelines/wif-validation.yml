@@ -1,0 +1,50 @@
+# Validate secretless Azure authentication and Terraform state access.
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: none
+
+  - task: AzureCLI@2
+    displayName: 'Validate WIF and remote state access'
+    inputs:
+      azureSubscription: 'sc-azure-bootstrap-wif'
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        set -euo pipefail
+
+        echo "Validating Azure authentication"
+
+        az account show \
+          --query "{Subscription:name,State:state}" \
+          --output table
+
+        echo "Validating resource group access"
+
+        az group show \
+          --name rg-devsecops-tfstate-ci \
+          --query "{Name:name,Location:location}" \
+          --output table
+
+        echo "Validating Terraform remote state access"
+
+        EXISTS=$(az storage blob exists \
+          --account-name stdevsecopstfstate1234 \
+          --container-name bootstrap \
+          --name bootstrap.tfstate \
+          --auth-mode login \
+          --query exists \
+          --output tsv)
+
+        if [ "$EXISTS" != "true" ]; then
+          echo "ERROR: Terraform state blob not found"
+          exit 1
+        fi
+
+        echo "WIF authentication validated successfully"
+        echo "Terraform remote state read access validated successfully"
