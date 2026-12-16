@@ -1,19 +1,25 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
+# Validate GitHub connectivity and Microsoft-hosted agent readiness.
 
-trigger:
-- main
+trigger: none
+pr: none
 
 pool:
   vmImage: ubuntu-latest
 
 steps:
-- script: echo Hello, world!
-  displayName: 'Run a one-line script'
+  - checkout: self
+    persistCredentials: false
 
-- script: |
-    echo Add other tasks to build, test, and deploy your project.
-    echo See https://aka.ms/yaml
-  displayName: 'Run a multi-line script'
+  - script: |
+      set -e
+
+      echo "Validating GitHub repository"
+      git log -1 --oneline
+
+      echo "Validating installed tools"
+      git --version
+      az --version
+      docker --version
+
+      echo "Agent validation completed successfully"
+    displayName: 'Validate agent and GitHub connectivity'
