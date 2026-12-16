@@ -1,0 +1,170 @@
+
+# Terraform bootstrap infrastructure pipeline.
+# Plan-only execution using Workload Identity Federation.
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  - group: vg-terraform-bootstrap
+
+  - name: TERRAFORM_VERSION
+    value: '1.16.1'
+
+  - name: TRIVY_VERSION
+    value: '0.77.0'
+
+  - name: TF_WORKING_DIR
+    value: '$(Build.SourcesDirectory)/terraform/bootstrap'
+
+stages:
+  - stage: TerraformPlan
+    displayName: 'Terraform Bootstrap Plan'
+    condition: |
+      and(
+        succeeded(),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+
+    jobs:
+      - job: BootstrapPlan
+        displayName: 'Validate and Plan Bootstrap Infrastructure'
+        timeoutInMinutes: 30
+
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          # Install Terraform
+          - bash: |
+              set -euo pipefail
+
+              cd "$(Agent.TempDirectory)"
+
+              PACKAGE="terraform_$(TERRAFORM_VERSION)_linux_amd64.zip"
+              BASE_URL="https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)"
+
+              curl -fsSLO "$BASE_URL/$PACKAGE"
+              curl -fsSLO "$BASE_URL/terraform_$(TERRAFORM_VERSION)_SHA256SUMS"
+
+              grep " $PACKAGE$" \
+                "terraform_$(TERRAFORM_VERSION)_SHA256SUMS" \
+                | sha256sum -c -
+
+              mkdir -p "$(Agent.TempDirectory)/terraform-bin"
+
+              unzip -o "$PACKAGE" \
+                -d "$(Agent.TempDirectory)/terraform-bin"
+
+              echo "##vso[task.prependpath]$(Agent.TempDirectory)/terraform-bin"
+
+              "$(Agent.TempDirectory)/terraform-bin/terraform" version
+
+            displayName: 'Install Terraform'
+
+          # Install Trivy
+          - bash: |
+              set -euo pipefail
+
+              cd "$(Agent.TempDirectory)"
+
+              PACKAGE="trivy_$(TRIVY_VERSION)_Linux-64bit.tar.gz"
+              BASE_URL="https://github.com/aquasecurity/trivy/releases/download/v$(TRIVY_VERSION)"
+
+              curl -fsSLO "$BASE_URL/$PACKAGE"
+              curl -fsSLO "$BASE_URL/trivy_$(TRIVY_VERSION)_checksums.txt"
+
+              grep " $PACKAGE$" \
+                "trivy_$(TRIVY_VERSION)_checksums.txt" \
+                | sha256sum -c -
+
+              mkdir -p "$(Agent.TempDirectory)/trivy-bin"
+
+              tar -xzf "$PACKAGE" \
+                -C "$(Agent.TempDirectory)/trivy-bin" trivy
+
+              echo "##vso[task.prependpath]$(Agent.TempDirectory)/trivy-bin"
+
+              "$(Agent.TempDirectory)/trivy-bin/trivy" --version
+
+            displayName: 'Install Trivy'
+
+          # Terraform formatting
+          - bash: |
+              set -euo pipefail
+
+              terraform fmt -check -recursive -diff
+
+            workingDirectory: '$(TF_WORKING_DIR)'
+            displayName: 'Terraform Format Check'
+
+          # Infrastructure security scanning
+          - bash: |
+              set -euo pipefail
+
+              trivy config \
+                --severity LOW,MEDIUM,HIGH,CRITICAL \
+                --exit-code 0 \
+                --skip-dirs .terraform \
+                .
+
+            workingDirectory: '$(TF_WORKING_DIR)'
+            displayName: 'Trivy IaC Security Scan - Reporting Mode'
+
+          # Authenticate and execute Terraform
+          - task: AzureCLI@2
+            displayName: 'Terraform Init, Validate and Plan'
+            inputs:
+              azureSubscription: 'sc-azure-bootstrap-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              workingDirectory: '$(TF_WORKING_DIR)'
+
+              inlineScript: |
+                set -euo pipefail
+
+                # Configure Workload Identity Federation
+                export ARM_USE_OIDC=true
+                export ARM_USE_AZUREAD=true
+                export ARM_CLIENT_ID="$servicePrincipalId"
+                export ARM_TENANT_ID="$tenantId"
+                export ARM_OIDC_TOKEN="$idToken"
+                export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
+                # Prevent interactive Terraform prompts
+                export TF_IN_AUTOMATION=true
+                export TF_INPUT=false
+
+                # Avoid subscription-level provider registration
+                export ARM_RESOURCE_PROVIDER_REGISTRATIONS=none
+
+                echo "Initializing Terraform remote backend"
+
+                terraform init \
+                  -input=false \
+                  -lockfile=readonly
+
+                echo "Validating Terraform configuration"
+
+                terraform validate
+
+                echo "Executing Terraform plan"
+
+                terraform plan \
+                  -input=false \
+                  -lock-timeout=60s \
+                  -no-color
+
+            env:
+              TF_VAR_storage_account_name: $(TF_VAR_storage_account_name)
+              TF_VAR_monthly_budget: $(TF_VAR_monthly_budget)
+              TF_VAR_budget_start_date: $(TF_VAR_budget_start_date)
+              TF_VAR_budget_alert_emails: $(TF_VAR_budget_alert_emails)
+              TF_VAR_bootstrap_admin_object_id: $(TF_VAR_bootstrap_admin_object_id)
+
