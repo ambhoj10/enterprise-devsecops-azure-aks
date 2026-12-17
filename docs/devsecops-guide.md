@@ -1,7 +1,7 @@
 # DevSecOps Guide
 ## End-to-End Enterprise Implementation
 
-**Version:** 0.2.1 | **Status:** Bootstrap completed; Azure DevOps integration pending
+**Version:** 0.3 | **Status:** Phases 1–3 technically validated; Dev infrastructure pending
 
 ## How to use this guide
 
@@ -508,7 +508,7 @@ Original lab milestone: `e7623c9`, clean working tree, HEAD/main/origin/main/ori
 | How do you prevent concurrent state writes? | The Azure backend uses blob leases for locking. Pipeline concurrency controls should complement this. |
 | Why not use storage keys? | Entra tokens and scoped RBAC avoid distributing account-wide shared keys. |
 | Is Contributor enough for state access? | Not by itself. Management-plane access and blob data-plane permissions are separate. |
-| Why WIF? | Short-lived federated tokens remove the need to store and rotate client secrets. Implementation is pending. |
+| Why WIF? | Short-lived federated tokens remove the need to store and rotate client secrets. Implemented in Phase 3. |
 | How do you recover state? | Use blob versions and soft delete under a controlled recovery procedure; validate state before further applies. Recovery testing is pending. |
 | What happens if apply fails halfway? | Inspect state and actual resources, then create a fresh plan. Our lock retry followed this approach. |
 | Is the budget a spending limit? | No. Alerts are delayed notifications; manage resource lifecycles and monitor actual cost. |
@@ -516,15 +516,123 @@ Original lab milestone: `e7623c9`, clean working tree, HEAD/main/origin/main/ori
 
 ### 4.10 Completion evidence and open risks
 
-Confirmed during the lab: eight managed resources, successful state migration, no-change plan, clean Git working tree and bootstrap commit `e7623c9`. These are recorded implementation results, not a fresh independent audit. WIF, hosted agent entitlement, AKS API connectivity, storage diagnostics and production security remediation remain open. Do not provision production against the current public-network exception.
+Confirmed during the lab: eight managed resources, successful state migration, no-change plan, clean Git working tree and bootstrap commit `e7623c9`. These are recorded implementation results, not a fresh independent audit. AKS API connectivity, storage diagnostics and production security remediation remain open. Do not provision production against the current public-network exception.
 
-## 5. Remaining implementation roadmap
+## 5. Phase 3 — Azure DevOps and federated pipeline security
+
+### 5.1 Objective and architecture
+
+GitHub is the source of truth. Azure DevOps runs YAML on Microsoft-hosted Ubuntu agents. Protected resource checks precede stage execution; WIF exchanges an OIDC token for Azure access, and RBAC limits permissions. Terraform uses the existing Azure Blob backend. Bootstrap automation is plan-only.
+
+### 5.2 Project and identity setup
+
+1. Reuse organization `ambojorg`; create private project `enterprise-devsecops` with Agile process. Verify parallel jobs: one Microsoft-hosted job, 1,800 minutes/month at validation time (shared organization entitlement).
+2. Connect GitHub using Azure Pipelines integration; limit access to the project repository. Validate checkout with a manual YAML pipeline.
+3. Under Project settings > Service connections, create Azure Resource Manager connection `sc-azure-bootstrap-wif` using automatic app registration and workload identity federation. Select subscription and bootstrap resource group. Do not grant access to all pipelines.
+4. Verify federated credential exists and no client secret or certificate was created. Authorize only required pipelines.
+
+| Role | Scope | Purpose |
+|---|---|---|
+| Contributor | Bootstrap resource group | Management-plane access |
+| Storage Blob Data Contributor | Bootstrap state container | Read/write state and leases |
+| Cost Management Reader | Subscription | Read budget for plan |
+
+The initial role grants were made by an authorized administrator using Azure CLI to avoid circular dependencies. Obtain the service principal object ID from the service connection's app registration (not the application/client ID). The following reproduces the additional grants; do not rerun unnecessarily.
+
+```bash
+SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+# Set SP_OBJECT_ID to the service principal object ID before running.
+CONTAINER_SCOPE="/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/rg-devsecops-tfstate-ci/providers/Microsoft.Storage/storageAccounts/stdevsecopstfstate1234/blobServices/default/containers/bootstrap"
+az role assignment create --assignee-object-id "$SP_OBJECT_ID" --assignee-principal-type ServicePrincipal --role "Storage Blob Data Contributor" --scope "$CONTAINER_SCOPE"
+az role assignment create --assignee-object-id "$SP_OBJECT_ID" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/$SUBSCRIPTION_ID"
+az role assignment list --assignee "$SP_OBJECT_ID" --all --output table
+```
+
+No permanent subscription Contributor or Owner was granted. RG Contributor still has broad management permissions within that RG; container RBAC is not complete isolation. Budget writes, lock writes and role assignment writes need additional authorization for future apply automation.
+
+### 5.3 Pipeline configuration
+
+Create Library variable group `vg-terraform-bootstrap`. Match local ignored tfvars; authorize only the bootstrap pipeline.
+
+| Variable | Example value |
+|---|---|
+| TF_VAR_storage_account_name | stdevsecopstfstate1234 |
+| TF_VAR_monthly_budget | 2000 |
+| TF_VAR_budget_start_date | 2026-12-01T00:00:00Z |
+| TF_VAR_budget_alert_emails | ["your-email@example.com"] (secret) |
+| TF_VAR_bootstrap_admin_object_id | Human bootstrap administrator object ID |
+
+Use ordinary JSON quotes for the email list. Never commit real email values or credentials. Key Vault is planned for application secrets; WIF needs no stored Azure client secret.
+
+Register existing YAML files from GitHub main in Azure DevOps:
+
+- [`pipelines/wif-validation.yml`](../pipelines/wif-validation.yml): manual read-only identity and remote blob existence validation.
+- [`pipelines/bootstrap.yml`](../pipelines/bootstrap.yml): manual main-only plan pipeline, Ubuntu 24.04, Terraform 1.16.1 and Trivy 0.77.0. Downloads pinned releases and verifies published checksums; checks formatting, scans IaC in reporting mode, initializes, validates and plans. No apply or published plan artifact.
+
+The AzureCLI task maps its federated token into Terraform authentication:
+
+```bash
+export ARM_USE_OIDC=true
+export ARM_USE_AZUREAD=true
+export ARM_CLIENT_ID="$servicePrincipalId"
+export ARM_TENANT_ID="$tenantId"
+export ARM_OIDC_TOKEN="$idToken"
+export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+export TF_IN_AUTOMATION=true
+export TF_INPUT=false
+export ARM_RESOURCE_PROVIDER_REGISTRATIONS=none
+terraform init -input=false -lockfile=readonly
+terraform validate
+terraform plan -input=false -lock-timeout=60s -no-color
+```
+
+Use the committed YAML for exact task settings and variable mapping. The release checksums are integrity checks, not independent signature verification. Trivy currently reports findings without blocking; the source scan does not replace a plan scan.
+
+### 5.4 Troubleshooting and validation
+
+| Observed issue | Resolution |
+|---|---|
+| Invalid character / extra characters in email variable | Correct the secret variable to a JSON list with normal quotes |
+| Provider checksum mismatch on Linux agent | Generate checksums for macOS ARM64 and Linux AMD64; commit lock file |
+| Same error on rerun | Start a fresh run from latest main; old commit reuse was suspected, not independently confirmed |
+| Budget notification change in pipeline only | Compare local plan and align email variable; fresh pipeline showed no changes |
+
+```bash
+cd terraform/bootstrap
+terraform providers lock -platform=darwin_arm64 -platform=linux_amd64
+terraform init -lockfile=readonly
+terraform validate
+```
+
+Commit the lock file through the protected PR workflow for future changes. Do not disable checksum verification. The validated lock-file commit was `fe66aed`.
+
+### 5.5 Branch protection and defense in depth
+
+GitHub Settings > Branches > Add branch ruleset: `protect-main-branch`, Active, target `main`, empty bypass list, restrict deletions, block force pushes, require pull request, zero approvals, require conversation resolution. Keep restrict updates unchecked. Independent review and mandatory CI checks are deferred for the solo lab.
+
+Azure DevOps: configure Approvals and checks > Branch control on both `sc-azure-bootstrap-wif` and `vg-terraform-bootstrap`. Allowed branches `refs/heads/main`, verify branch protection enabled, ignore unknown protection status unchecked. Keep default control options. Authorize only required pipelines. YAML conditions alone are not a security boundary.
+
+| Validation | Observed result |
+|---|---|
+| Run 55, main | Service connection check passed |
+| Subsequent main run | Both resource checks passed (user confirmed) |
+| Run 57, test/branch-control | Both checks failed; stage blocked before agent execution |
+
+The negative test used a temporary branch with the YAML main-only condition removed, referenced both resources and contained no Terraform operations. The branch was deleted after testing without merging. See run summary > stage > checks, not checkout logs, for evidence. These tests establish enforcement for the tested resources and branches, not all possible attack paths.
+
+### 5.6 Interview explanation and open risks
+
+I bootstrapped remote state locally, then moved routine planning to Azure DevOps using federated authentication and scoped RBAC. GitHub protects main, and resource-level checks prevent unauthorized branches from consuming the Azure connection or secret variable group even if YAML is modified. I validated both allowed and denied execution and resolved cross-platform provider checksums and input differences.
+
+See [the interview guide](devsecops-interview-guide.md) for short answers covering Phases 1–3. Remaining work: restrict classic pipeline creation and verify resource permissions, implement blocking security gates and private connectivity, resolve AKS API access for hosted agents, add monitoring, and design apply approvals and privileges. Public storage endpoint remains a lab exception; production is blocked until addressed. No new Azure resources were required for Phase 3.
+
+## 6. Remaining implementation roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Repository and tools | Completed |
 | 2 | Bootstrap, remote state, budget | Completed; security debt open |
-| 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Pending |
+| 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Completed (plan-only) |
 | 4 | Dev VNet, AKS, ACR, Key Vault, reusable Terraform modules | Pending |
 | 5 | FastAPI, frontend, PostgreSQL, Docker | Pending |
 | 6 | CI, tests, SonarQube, Trivy, immutable images | Pending |
@@ -533,7 +641,7 @@ Confirmed during the lab: eight managed resources, successful state migration, n
 | 9 | Security hardening and end-to-end validation | Pending |
 | 10 | Production private connectivity, HA, DR and governance | Pending |
 
-## 6. References and maintenance
+## 7. References and maintenance
 
 - Azure landing zones: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/
 - AKS baseline: https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/containers/aks/baseline-aks
