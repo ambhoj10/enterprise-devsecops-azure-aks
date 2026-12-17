@@ -1,9 +1,19 @@
 
-# Terraform Development infrastructure pipeline.
-# Plan-only validation. No apply operations.
+# Terraform Dev Infrastructure Pipeline
+# Default: plan only
+# Apply: explicit selection + Azure DevOps environment approval
 
 trigger: none
 pr: none
+
+parameters:
+  - name: action
+    displayName: Terraform operation
+    type: string
+    default: plan
+    values:
+      - plan
+      - apply
 
 pool:
   vmImage: ubuntu-24.04
@@ -30,7 +40,7 @@ stages:
 
     jobs:
       - job: Plan
-        displayName: 'Validate Dev Infrastructure'
+        displayName: 'Validate and Plan Dev Infrastructure'
         timeoutInMinutes: 30
 
         steps:
@@ -42,7 +52,6 @@ stages:
               set -euo pipefail
 
               cd "$(Agent.TempDirectory)"
-
               PACKAGE="terraform_$(TERRAFORM_VERSION)_linux_amd64.zip"
               BASE_URL="https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)"
 
@@ -54,12 +63,10 @@ stages:
                 | sha256sum -c -
 
               mkdir -p "$(Agent.TempDirectory)/terraform-bin"
-
               unzip -o "$PACKAGE" \
                 -d "$(Agent.TempDirectory)/terraform-bin"
 
               echo "##vso[task.prependpath]$(Agent.TempDirectory)/terraform-bin"
-
               "$(Agent.TempDirectory)/terraform-bin/terraform" version
             displayName: 'Install Terraform'
 
@@ -67,7 +74,6 @@ stages:
               set -euo pipefail
 
               cd "$(Agent.TempDirectory)"
-
               PACKAGE="trivy_$(TRIVY_VERSION)_Linux-64bit.tar.gz"
               BASE_URL="https://github.com/aquasecurity/trivy/releases/download/v$(TRIVY_VERSION)"
 
@@ -79,18 +85,15 @@ stages:
                 | sha256sum -c -
 
               mkdir -p "$(Agent.TempDirectory)/trivy-bin"
-
               tar -xzf "$PACKAGE" \
                 -C "$(Agent.TempDirectory)/trivy-bin" trivy
 
               echo "##vso[task.prependpath]$(Agent.TempDirectory)/trivy-bin"
-
               "$(Agent.TempDirectory)/trivy-bin/trivy" --version
             displayName: 'Install Trivy'
 
           - bash: |
               set -euo pipefail
-
               terraform fmt -check -recursive
             workingDirectory: '$(TF_WORKING_DIR)'
             displayName: 'Terraform Format Check'
@@ -115,7 +118,6 @@ stages:
               scriptLocation: inlineScript
               addSpnToEnvironment: true
               workingDirectory: '$(TF_WORKING_DIR)'
-
               inlineScript: |
                 set -euo pipefail
 
@@ -130,17 +132,128 @@ stages:
                 export TF_INPUT=false
                 export ARM_RESOURCE_PROVIDER_REGISTRATIONS=none
 
-                echo "Initializing Dev remote state"
                 terraform init \
                   -input=false \
                   -lockfile=readonly
 
-                echo "Validating Terraform configuration"
                 terraform validate
 
-                echo "Generating Dev infrastructure plan"
-                terraform plan \
-                  -input=false \
-                  -lock-timeout=60s \
-                  -no-color
+                if [ "${{ parameters.action }}" = "apply" ]; then
+                  mkdir -p "$(Agent.TempDirectory)/dev-tfplan"
+                  chmod 700 "$(Agent.TempDirectory)/dev-tfplan"
+
+                  terraform plan \
+                    -input=false \
+                    -lock-timeout=60s \
+                    -no-color \
+                    -out="$(Agent.TempDirectory)/dev-tfplan/dev.tfplan"
+
+                  chmod 600 "$(Agent.TempDirectory)/dev-tfplan/dev.tfplan"
+
+                  echo "Saved plan for approval review:"
+                  terraform show -no-color \
+                    "$(Agent.TempDirectory)/dev-tfplan/dev.tfplan"
+                else
+                  terraform plan \
+                    -input=false \
+                    -lock-timeout=60s \
+                    -no-color
+                fi
+
+          - task: PublishPipelineArtifact@1
+            displayName: 'Publish Dev Terraform Plan'
+            condition: and(succeeded(), eq('${{ parameters.action }}', 'apply'))
+            inputs:
+              targetPath: '$(Agent.TempDirectory)/dev-tfplan'
+              artifact: 'dev-tfplan'
+              publishLocation: 'pipeline'
+
+  - stage: TerraformDevApply
+    displayName: 'Terraform Dev Apply'
+    dependsOn: TerraformDevPlan
+
+    condition: |
+      and(
+        succeeded(),
+        eq('${{ parameters.action }}', 'apply'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+
+    jobs:
+      - deployment: Apply
+        displayName: 'Apply Approved Dev Terraform Plan'
+
+        environment: terraform-dev-apply
+
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+                  persistCredentials: false
+
+                - download: current
+                  artifact: dev-tfplan
+
+                - bash: |
+                    set -euo pipefail
+
+                    cd "$(Agent.TempDirectory)"
+                    PACKAGE="terraform_$(TERRAFORM_VERSION)_linux_amd64.zip"
+                    BASE_URL="https://releases.hashicorp.com/terraform/$(TERRAFORM_VERSION)"
+
+                    curl -fsSLO "$BASE_URL/$PACKAGE"
+                    curl -fsSLO "$BASE_URL/terraform_$(TERRAFORM_VERSION)_SHA256SUMS"
+
+                    grep " $PACKAGE$" \
+                      "terraform_$(TERRAFORM_VERSION)_SHA256SUMS" \
+                      | sha256sum -c -
+
+                    mkdir -p "$(Agent.TempDirectory)/terraform-bin"
+                    unzip -o "$PACKAGE" \
+                      -d "$(Agent.TempDirectory)/terraform-bin"
+
+                    echo "##vso[task.prependpath]$(Agent.TempDirectory)/terraform-bin"
+                    "$(Agent.TempDirectory)/terraform-bin/terraform" version
+                  displayName: 'Install Terraform'
+
+                - task: AzureCLI@2
+                  displayName: 'Apply Saved Terraform Plan'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    addSpnToEnvironment: true
+                    workingDirectory: '$(TF_WORKING_DIR)'
+                    inlineScript: |
+                      set -euo pipefail
+
+                      export ARM_USE_OIDC=true
+                      export ARM_USE_AZUREAD=true
+                      export ARM_CLIENT_ID="$servicePrincipalId"
+                      export ARM_TENANT_ID="$tenantId"
+                      export ARM_OIDC_TOKEN="$idToken"
+                      export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
+                      export TF_IN_AUTOMATION=true
+                      export TF_INPUT=false
+                      export ARM_RESOURCE_PROVIDER_REGISTRATIONS=none
+
+                      terraform init \
+                        -input=false \
+                        -lockfile=readonly
+
+                      PLAN_FILE="$(Pipeline.Workspace)/dev-tfplan/dev.tfplan"
+
+                      test -s "$PLAN_FILE"
+
+                      terraform apply \
+                        -input=false \
+                        -lock-timeout=60s \
+                        -no-color \
+                        "$PLAN_FILE"
+
+                      terraform output
 
