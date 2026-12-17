@@ -22,4 +22,19 @@ variable "tags" {
     Purpose     = "Platform-Development"
   }
 }
+variable "aks_authorized_ip_ranges" {
+  description = "Approved public IPv4 CIDRs for AKS API access"
+  type        = list(string)
 
+  validation {
+    condition = (
+      length(var.aks_authorized_ip_ranges) > 0 &&
+      alltrue([
+        for cidr in var.aks_authorized_ip_ranges :
+        can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"
+      ])
+    )
+
+    error_message = "Provide approved IP ranges. Unrestricted API access is not allowed."
+  }
+}

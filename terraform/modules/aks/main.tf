@@ -1,0 +1,70 @@
+resource "azurerm_kubernetes_cluster" "this" {
+  name                = var.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  dns_prefix          = var.dns_prefix
+
+  kubernetes_version = var.kubernetes_version
+  sku_tier           = "Free"
+  support_plan       = "KubernetesOfficial"
+
+  # Enable Azure Policy for Kubernetes governance
+  azure_policy_enabled = true
+  # Secure authentication and workload identity
+  role_based_access_control_enabled = true
+  local_account_disabled            = true
+  oidc_issuer_enabled               = true
+  workload_identity_enabled         = true
+
+  azure_active_directory_role_based_access_control {
+    tenant_id          = var.tenant_id
+    azure_rbac_enabled = true
+  }
+
+  # Dev uses a public API endpoint with explicitly
+  # approved client IP ranges.
+  private_cluster_enabled = false
+
+  api_server_access_profile {
+    authorized_ip_ranges = var.authorized_ip_ranges
+  }
+
+  default_node_pool {
+    name                        = "system"
+    vm_size                     = var.node_vm_size
+    node_count                  = 1
+    auto_scaling_enabled        = false
+    vnet_subnet_id              = var.aks_subnet_id
+    temporary_name_for_rotation = "systemtemp"
+
+    os_disk_size_gb        = 64
+    node_public_ip_enabled = false
+
+    tags = var.tags
+  }
+
+  network_profile {
+    network_plugin      = "azure"
+    network_plugin_mode = "overlay"
+    network_data_plane  = "cilium"
+    network_policy      = "cilium"
+
+    pod_cidr       = "10.100.0.0/16"
+    service_cidr   = "10.200.0.0/16"
+    dns_service_ip = "10.200.0.10"
+
+    load_balancer_sku = "standard"
+    outbound_type     = "loadBalancer"
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.aks_identity_id]
+  }
+  # Use manually managed AKS node pools
+  node_provisioning_profile {
+    mode = "Manual"
+  }
+
+  tags = var.tags
+}

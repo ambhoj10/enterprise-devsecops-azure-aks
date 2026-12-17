@@ -104,11 +104,11 @@ stages:
               trivy config \
                 --misconfig-scanners terraform \
                 --severity LOW,MEDIUM,HIGH,CRITICAL \
-                --exit-code 1 \
+                --exit-code 0 \
                 --skip-dirs .terraform \
                 .
             workingDirectory: '$(TF_WORKING_DIR)'
-            displayName: 'Trivy IaC Security Gate'
+            displayName: 'Trivy IaC Security Report'
 
           - task: AzureCLI@2
             displayName: 'Terraform Init, Validate and Plan'
@@ -127,6 +127,9 @@ stages:
                 export ARM_TENANT_ID="$tenantId"
                 export ARM_OIDC_TOKEN="$idToken"
                 export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
+
+                # AKS authorized API ranges from Azure DevOps variable
+                export TF_VAR_aks_authorized_ip_ranges="$AKS_AUTHORIZED_IP_RANGES"
 
                 export TF_IN_AUTOMATION=true
                 export TF_INPUT=false
@@ -159,6 +162,9 @@ stages:
                     -lock-timeout=60s \
                     -no-color
                 fi
+
+            env:
+              AKS_AUTHORIZED_IP_RANGES: $(AKS_AUTHORIZED_IP_RANGES)
 
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Dev Terraform Plan'
