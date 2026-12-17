@@ -1,85 +1,190 @@
 # Enterprise DevSecOps — Interview Guide
 
-Version 0.3 | Phases 1–3 | Lead DevOps / DevSecOps Engineer
+**Version 0.4 | Phases 1–4 | Lead DevOps / DevSecOps Engineer**
 
-Use these answers as talking points, not scripts. Explain the decision, implementation and trade-off in your own words. This is a personal lab, not a production deployment.
+Use these as interview talking points, not memorized scripts. Structure answers as **decision → implementation → validation → limitation**. This is a personal Azure lab, **not** a production-certified platform. Phases 1–4 have completed the Dev infrastructure and AKS connectivity milestone; ACR-to-AKS integration, application delivery, observability and Production deployment are still pending.
 
 ## Phase 1 — Architecture and design
 
-**1. Explain your project.** I am building an Azure DevSecOps platform with GitHub, Azure DevOps YAML pipelines, Terraform and planned AKS application deployments. The foundation and secure pipeline integration are implemented; application delivery and monitoring are next.
+**1. Explain your project.** I am building an enterprise-style Azure DevSecOps platform using GitHub, Azure DevOps YAML pipelines, Terraform, AKS, ACR and Key Vault. I have implemented the repository, Terraform bootstrap, WIF-secured pipeline and Dev infrastructure, and verified AKS Kubernetes connectivity. Containerized applications, image delivery and monitoring are next.
 
-**2. Why Azure DevOps rather than GitHub Actions?** Both are capable. I chose Azure DevOps for its service connections, resource-level checks and enterprise delivery governance.
+**2. Why Azure DevOps rather than GitHub Actions?** Both are capable. I chose Azure DevOps for service connections, environment approvals and resource-level governance while keeping GitHub as the source of truth.
 
-**3. Why design Dev and Prod together?** Consistent architecture and reusable modules reduce redesign. Deploying Dev first reduces cost and risk.
+**3. Why design Dev and Prod together?** Designing address ranges, modules, identities and state boundaries together avoids rework. I deploy Dev first to control cost and risk; Prod is not provisioned.
 
-**4. How do you isolate environments?** Separate state containers are implemented. Separate VNets, subnets and environment identities are planned, with non-overlapping address ranges and future hub-and-spoke support.
+**4. How do you isolate environments?** The design uses separate Terraform state containers and environment-specific infrastructure. Dev has its own VNet and resource group. Prod networking and credentials are planned, not deployed. This lab still shares the bootstrap state storage account.
 
-**5. How do you control costs?** Subscription budget alerts at INR 2,000, minimal infrastructure and planned on-demand AKS usage. Alerts are not spending caps.
+**5. How do you control costs?** I configured an INR 2,000 monthly Azure budget, minimized Dev resources, deployed one AKS system node and stop the cluster between testing sessions. Budget alerts are not a spending cap and stopped clusters can still have billable resources.
+
+**6. Describe the Dev network.** VNet `10.10.0.0/16`, AKS subnet `10.10.1.0/24`, pod CIDR `10.100.0.0/16`, service CIDR `10.200.0.0/16` and DNS service IP `10.200.0.10`. The cluster uses Azure CNI Overlay with Cilium.
 
 ## Phase 2 — Terraform bootstrap
 
-**6. What is bootstrapping?** Creating the foundation that other Terraform deployments depend on: resource group, storage, state containers, access, lock and budget.
+**7. What is Terraform bootstrapping?** Creating the shared foundation that later deployments depend on: resource group, state storage, containers, permissions, management lock and budget.
 
-**7. How do you create a backend that does not exist?** Start with local state and Azure CLI authentication, create the backend, verify access, then run `terraform init -migrate-state`.
+**8. How do you create a backend that does not exist?** Initialize the bootstrap stack with local state, deploy the storage backend, validate RBAC, then migrate with `terraform init -migrate-state`.
 
-**8. Why remote state?** Centralized infrastructure records, collaboration, locking and recovery.
+**9. Why remote state?** It centralizes infrastructure state and supports coordination, locking, backup/recovery features and controlled CI execution.
 
-**9. How does Azure state locking work?** Blob leases prevent concurrent operations on the same state.
+**10. How does Azure state locking work?** The Terraform Azure Blob backend uses a blob lease to protect against concurrent state changes.
 
-**10. How is state secured?** Entra authentication, scoped RBAC, disabled shared keys and anonymous blob access, encryption, versioning, soft delete and a management lock. The lock does not protect blob data-plane deletes.
+**11. How is state secured?** The lab uses Microsoft Entra authentication, scoped data-plane RBAC, encryption, blob versioning and soft delete, and avoids shared storage keys. Public endpoint access remains a documented Dev exception.
 
-**11. Why separate state containers?** Different lifecycles and scoped data-plane permissions reduce accidental cross-environment changes. They share a storage account in this lab.
+**12. Why separate state containers?** Bootstrap, Dev and future Prod have different lifecycles and access scopes. Separate containers limit accidental cross-environment operations, although sharing one storage account is not full isolation.
 
-**12. What if apply fails halfway?** Inspect state and actual resources, generate a fresh plan, and resolve the remaining issue. I used this approach when creating the storage lock failed transiently.
+**13. What if Terraform apply fails halfway?** Check the error, actual resources and current state; fix the underlying problem and generate a new plan. Do not blindly repeat state modifications or delete resources.
 
-**13. How do you detect drift?** Terraform plan refreshes resource information and compares actual and desired configuration. Investigate unexpected changes before applying.
+**14. How do you detect drift?** `terraform plan` refreshes provider data and compares real infrastructure against desired configuration. Unexpected updates or deletions require investigation.
 
-**14. Why commit the provider lock file?** It records provider selections and checksums for reproducible, verifiable installations.
+**15. Why commit `.terraform.lock.hcl`?** It locks provider selections and verified checksums so local macOS and CI Linux environments use consistent provider packages.
 
-**15. Is the backend production-ready?** No. Public network access is a documented lab exception for hosted agents. Private connectivity, diagnostics and recovery testing remain open.
+**16. Is your backend production-ready?** Not yet. Public networking, private agent access, diagnostic coverage and recovery exercises remain hardening work.
 
-## Phase 3 — Azure DevOps and security
+## Phase 3 — Azure DevOps and pipeline security
 
-**16. What is WIF?** Workload Identity Federation enables short-lived Azure authentication without storing a permanent client secret.
+**17. What is Workload Identity Federation (WIF)?** It enables Azure DevOps to authenticate to Azure with short-lived OIDC federation rather than a stored client secret.
 
-**17. How does WIF work?** Azure DevOps obtains an OIDC token. Entra validates issuer, subject and audience against the federated credential and exchanges it for an access token.
+**18. How does WIF authenticate?** Azure DevOps supplies an OIDC token. Microsoft Entra validates the configured issuer, subject and audience and exchanges the token for Azure access credentials.
 
-**18. Authentication versus authorization?** WIF establishes identity; Azure RBAC determines permitted actions.
+**19. Authentication versus authorization?** WIF establishes who the pipeline is; Azure RBAC determines which resources and actions it can access.
 
-**19. Which RBAC roles did you assign?** Contributor on the bootstrap resource group, Storage Blob Data Contributor on the bootstrap container and Cost Management Reader at subscription scope. Full bootstrap apply permissions are intentionally not granted.
+**20. Which permissions did the bootstrap pipeline use?** Contributor on the bootstrap resource group, Storage Blob Data Contributor for its state container and Cost Management Reader at subscription scope. The bootstrap pipeline is plan-only.
 
-**20. Why is Contributor insufficient for state access?** Management-plane access differs from blob data-plane access, which requires a suitable data role.
+**21. Why is Contributor insufficient for Terraform Blob state access?** Azure management-plane Contributor does not automatically grant blob data-plane permissions needed to read/write state or acquire blob leases.
 
-**21. Why Microsoft-hosted agents?** Managed ephemeral execution without maintaining agent infrastructure. Private production access requires a different connectivity design.
+**22. Why Microsoft-hosted agents?** They provide clean, managed execution without maintaining self-hosted runners. Private-only AKS operations will require a suitable connectivity model later.
 
-**22. Variable Groups versus Key Vault?** Variable Groups hold shared pipeline configuration. Key Vault provides dedicated secret lifecycle management and auditing. Key Vault is planned for application secrets; WIF avoids Azure client secrets.
+**23. Variable Groups versus Key Vault?** Variable Groups share pipeline settings and protected values. Key Vault offers a dedicated secret store and secret lifecycle controls. WIF eliminates the need for a stored Azure service-principal secret in this workflow.
 
-**23. Explain the bootstrap pipeline.** Manual main-branch run: checkout, install pinned Terraform and Trivy with checksum verification, format check, reporting-only IaC scan, WIF authentication, remote init, validate and plan. No apply.
+**24. Explain the bootstrap pipeline.** A manual, protected-main, plan-only pipeline checks Terraform formatting, runs reporting-only Trivy, authenticates using WIF, initializes remote state, validates and plans. It does not apply the bootstrap stack.
 
-**24. How do you restrict unauthorized branches?** GitHub main ruleset and Azure DevOps Branch control on the service connection and Variable Group. Checks are external to YAML.
+**25. How do you restrict unauthorized branches?** GitHub protects `main`; Azure DevOps Branch control checks on the relevant service connection and variable group restrict use of protected resources independently of editable YAML.
 
-**25. What is defense in depth?** Independent layers: protected branch, YAML conditions, resource checks, WIF and scoped RBAC. No single layer is sufficient.
+**26. What is defense in depth in your pipeline?** GitHub rules, manual trigger constraints, Azure DevOps resource checks, environment approvals, WIF and scoped Azure RBAC reinforce one another.
 
-**26. How did you test security?** Main passed both checks; temporary test/branch-control removed the YAML condition and failed both resource checks before execution (build 57). The test branch was deleted without merging.
+**27. How did you test the branch protection?** A main run passed both checks, while a temporary non-main test branch failed resource checks before execution. The test branch was removed without merging.
 
-**27. How did you fix provider checksum mismatch?** Generate lock-file checksums for macOS ARM64 and Linux AMD64 with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, commit and run fresh from main.
+**28. How did you fix cross-platform provider checksum errors?** Generate lock file metadata for both architectures, using `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, commit it through a PR and rerun from main.
 
-**28. Why did local and pipeline plans differ?** Pipeline budget email configuration differed from local inputs. Aligning the variable resolved the proposed notification update; both plans showed no changes.
+**29. Why did local and pipeline Terraform plans previously differ?** The pipeline's budget notification input differed from local values. Aligning the configuration resolved that unexpected change.
 
-**29. Why Trivy?** One tool supports IaC, image, dependency, filesystem secret and Kubernetes scanning. Only bootstrap IaC reporting is implemented so far.
+**30. Why Trivy?** It offers IaC and container security scanning in the toolchain. The current Terraform pipeline reports IaC findings rather than blocking deployments; container image scanning is a later phase.
 
-**30. Does the pipeline block vulnerabilities?** Not yet. Reporting mode is a documented lab decision; blocking gates and production remediation are pending.
+**31. Does the pipeline block vulnerability findings?** No. The current Trivy configuration uses `--exit-code 0`, intentionally reporting findings for the Dev lab. Blocking security gates are deferred.
 
-## Senior-level follow-ups
+## Phase 4 — Dev infrastructure, AKS and Kubernetes
 
-**Why are branch checks outside YAML important?** A branch author can modify YAML but cannot ordinarily change resource administrator checks. Our negative test demonstrates this for the configured resources.
+**32. Which Azure services did you deploy in Dev?** Resource group, VNet, AKS subnet and NSG, ACR Basic, Key Vault Standard, dedicated AKS control-plane managed identity and an AKS cluster. Terraform manages these resources.
 
-**Does WIF eliminate all secrets?** No. It eliminates stored Azure client secrets for this authentication flow; application secrets still need secure handling.
+**33. How is Terraform Dev state organized?** Dev uses Azure Blob Storage in account `stdevsecopstfstate1234`, container `dev`, state key `dev.tfstate`. Bootstrap state remains separate.
 
-**Does a successful plan guarantee apply success?** No. Permissions, quota, concurrency and changes between plan and apply can still cause failures.
+**34. How did you structure the Terraform project?** Environment root configuration under `terraform/environments/dev` composes reusable modules for networking, ACR, Key Vault and AKS. This separates environment-specific values from common resource logic.
 
-**Is this production governance?** No. Independent approvals, mandatory CI gates, private connectivity, diagnostics and recovery validation remain pending. Zero reviewer approvals is a solo-lab choice.
+**35. What AKS configuration did you choose?** AKS v1.36.6, Free management tier, one Standard_D4s_v3 Ubuntu system node, Azure CNI Overlay plus Cilium, restricted public API, Microsoft Entra Azure RBAC, Azure Policy, OIDC and Workload Identity.
+
+**36. Why Azure CNI Overlay?** It separates pod addressing from VNet subnet addressing, reducing consumption of VNet IP addresses while preserving Azure networking integration. I selected Cilium as the data plane and network policy engine.
+
+**37. What does Cilium provide?** A Kubernetes networking/data-plane and policy implementation using eBPF capabilities. In my cluster, its agent and operator were both verified running. I have not yet validated application-specific network policies.
+
+**38. Why was AKS configured with one system node?** It keeps Dev simpler and lower-cost. It is not a high-availability production configuration; node failure and maintenance can interrupt workloads.
+
+**39. How did you restrict the Kubernetes API?** The Dev cluster has a public API endpoint with explicitly authorized client CIDR ranges supplied through a Terraform input. It does not permit `0.0.0.0/0`. Production is planned to use private connectivity.
+
+**40. Why use a dedicated AKS managed identity?** It gives the AKS control plane an explicit Azure principal and a clear permission boundary. The identity has `Network Contributor` only on the required AKS subnet.
+
+**41. Why does AKS need Network Contributor on its subnet?** The control plane must perform network operations related to cluster integration. The role was provisioned before AKS creation using a Terraform dependency.
+
+**42. How did you limit permissions for the Terraform pipeline?** The Dev WIF principal has Contributor on the Dev resource group. For the subnet role assignment, it has condition-limited RBAC Administrator permissions restricted to assigning the required Network Contributor role to the specific AKS identity. This is narrower than unrestricted subscription-level Owner.
+
+**43. How does the Dev Terraform pipeline work?** The `terraform-dev` pipeline is manual and main-only. `plan` validates and previews; `apply` saves and publishes a plan, waits for the `terraform-dev-apply` environment approval, and then applies the exact saved plan using WIF.
+
+**44. Why apply a saved plan?** It ensures the reviewed plan is the artifact being applied rather than recomputing an unchecked set of changes after approval. Plan validity and external state changes still require care.
+
+**45. What was the final AKS creation plan?** After the AKS identity existed, the plan showed `2 to add, 0 to change, 0 to destroy`: subnet Network Contributor assignment and AKS cluster.
+
+**46. What caused the `Invalid number literal` Terraform error?** The Azure DevOps variable held a plain CIDR, while Terraform expected `list(string)`. The shell task needed to format it as a JSON/HCL-compatible list before exporting `TF_VAR_aks_authorized_ip_ranges`.
+
+**47. What was the fix for the authorized-IP variable?** The Plan task used:
+
+```bash
+export TF_VAR_aks_authorized_ip_ranges="$(printf '["%s"]' "$AKS_AUTHORIZED_IP_RANGES")"
+```
+
+The Azure DevOps variable remains a plain `/32` CIDR; Terraform receives a one-element list.
+
+**48. What is the difference between AKS control-plane identity and Kubernetes user authorization?** The control-plane managed identity operates against Azure infrastructure. My signed-in Entra user authenticates to the Kubernetes API but separately needs Azure Kubernetes RBAC permissions to list or manage Kubernetes resources.
+
+**49. Why did `kubectl get nodes` return `Forbidden`?** `kubelogin` successfully authenticated me, but my user lacked the Azure Kubernetes RBAC role required for cluster-scoped `nodes` access. This was authorization failure, not a network failure.
+
+**50. How did you resolve that `Forbidden` error?** I assigned my Entra user `Azure Kubernetes Service RBAC Cluster Admin` scoped only to the Dev AKS cluster, waited for RBAC propagation and retried `kubectl`. A narrower role would be preferable for application users.
+
+**51. Is Azure subscription Owner the same as Kubernetes Cluster Admin?** No. Azure subscription or resource management access does not automatically provide Kubernetes data-plane permissions when AKS Azure RBAC authorization is enabled.
+
+**52. What is `kubelogin` used for?** It provides Entra authentication for kubectl against managed Azure Kubernetes clusters. I installed it on macOS and converted my kubeconfig to Azure CLI login using `kubelogin convert-kubeconfig -l azurecli`.
+
+**53. How did you verify AKS deployment?** `az aks show` returned provisioning `Succeeded`, power `Running`, Kubernetes `1.36.6`; Terraform state listed the AKS cluster and subnet role assignment.
+
+**54. How did you verify Kubernetes health?** `kubectl get nodes -o wide` returned a single `Ready` node; `kubectl get pods -n kube-system` showed all 19 displayed system pods `Running` and fully ready.
+
+**55. Which Kubernetes components did you observe?** Cilium agent/operator, Azure CNS, Azure Policy and webhook, Workload Identity webhook, CoreDNS, CSI Azure Disk/File, Metrics Server and Konnectivity components.
+
+**56. Were any kube-system pod issues observed?** Two Workload Identity webhook pods each showed one prior restart but were `1/1 Running` during verification. Repeated restarts would warrant logs and event inspection; one historical restart is not proof of ongoing failure.
+
+**57. How did you control AKS spend after testing?** I stopped the AKS cluster with `az aks stop` and verified its power state. Restarting is deliberate for future test sessions. Disks and other supporting services can still incur charges while stopped.
+
+**58. Can you run `kubectl` against stopped AKS?** No, normal workload and API verification requires the cluster to be running. Azure control-plane management actions such as reviewing and assigning Azure RBAC can be done while it is stopped.
+
+**59. Is ACR integrated with AKS yet?** No. ACR was deployed and its login server verified as a Terraform output, but image push, kubelet AcrPull assignment and application pull tests belong to the next milestone.
+
+**60. What AKS security findings remain?** The recorded IaC scan had three findings: AZU-0040 (Azure Monitor/OMS diagnostics), AZU-0065 (restricted public rather than private API) and AZU-0067 (customer-managed disk encryption). They are open/deferred, not remediated.
+
+**61. What changes would you make for Production?** Private API and agent connectivity, multi-node or multi-zone resilience, stricter human and workload RBAC, hardened observability/security gates, application network policies, controlled secret integration, tested recovery and separated production boundaries.
+
+## Senior-level scenario follow-ups
+
+**Scenario: The pipeline can create an AKS cluster but fails on role assignments.** Check whether its identity has `Microsoft.Authorization/roleAssignments/write` at the required scope, the role-assignment condition, the target principal ID and eventual consistency. Do not grant subscription Owner as a quick workaround.
+
+**Scenario: `kubectl` times out instead of returning `Forbidden`.** Investigate API hostname resolution, authorized-IP allowlist, network/firewall path, current client public IP and kubeconfig context. `Forbidden` means the API was reached and authorization failed.
+
+**Scenario: Your public IP changed.** Update the authorized CIDR through the pipeline input and approved Terraform change. Do not open access to all IPs or edit production infrastructure manually.
+
+**Scenario: An approved saved Terraform plan becomes stale.** Do not force apply. Generate a fresh plan after inspecting the state or infrastructure changes, and use the normal approval flow.
+
+**Scenario: A Cilium pod is not ready.** Inspect `kubectl describe pod`, logs, node readiness, CNI configuration and Kubernetes events. Confirm the underlying Azure node/network integration before changing configuration.
+
+**Scenario: AKS is stopped but Azure costs continue.** Inspect billed services such as disks, load balancers, public IPs, container registry, Key Vault and state storage; budgets notify rather than enforce a hard cap.
+
+**Why are branch checks outside YAML important?** A contributor can alter YAML in a branch, but independently controlled Azure DevOps resource checks can still block unauthorized usage.
+
+**Does WIF eliminate all secrets?** No. It removes long-lived Azure client credentials from this flow, while application and third-party credentials still need appropriate secret management.
+
+**Does a successful plan guarantee a successful apply?** No. Azure RBAC propagation, quota, API/provider behavior and changes after planning can still cause failures.
+
+**Is this production-ready?** No. The implemented result is a verified Dev infrastructure and Kubernetes connectivity milestone. Production availability, private connectivity, application delivery, security remediation and recovery testing are future tasks.
+
+## Useful commands to remember
+
+```bash
+# Check Terraform-managed Dev resources
+terraform -chdir=terraform/environments/dev state list
+
+# Obtain a Kubernetes context and use Azure CLI authentication
+az aks get-credentials -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci
+kubelogin convert-kubeconfig -l azurecli
+
+# Verify node and Kubernetes system components while AKS is running
+kubectl get nodes -o wide
+kubectl get pods -n kube-system
+
+# Control Dev AKS runtime and cost
+az aks start -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci
+az aks stop -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci
+
+# Read AKS power and provisioning state
+az aks show -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci \
+  --query '{State:provisioningState,Power:powerState.code}' -o table
+```
 
 ## Revision technique
 
-For every question, recall three things: why we chose it, how we implemented it, and one limitation. Use the implementation guide and repository for exact commands. Update this guide after each validated phase.
+For each question, explain **why**, **how**, **proof**, and **trade-off**. Never imply that future work (ACR integration, container deployment, monitoring, Prod) has already been implemented. For exact module settings and decision history, consult `docs/devsecops-guide.md` and the committed Terraform/pipeline sources. Update this guide after the next verified milestone.

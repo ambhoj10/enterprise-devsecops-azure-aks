@@ -1,7 +1,7 @@
 # DevSecOps Guide
 ## End-to-End Enterprise Implementation
 
-**Version:** 0.3 | **Status:** Phases 1–3 technically validated; Dev infrastructure pending
+**Version:** 0.4 | **Status:** Phases 1–3 validated; Phase 4 Dev infrastructure and AKS deployment/connectivity verified; application delivery pending
 
 ## How to use this guide
 
@@ -22,7 +22,7 @@ Design Dev and Prod together, deploy Dev first. Use reusable Terraform modules, 
 | DNS service IP | 10.200.0.10 | 10.201.0.10 |
 | API access | Restricted public, solution pending | Private |
 
-Reserve 10.0.0.0/16 for a future hub. Plan Azure CNI Overlay with Cilium, Entra RBAC, no public node IPs, workload identity and network policies. Private endpoints, WAF, HA and DR are production design tasks. Do not expose the AKS API to all IPs as a workaround for hosted-agent access.
+Reserve 10.0.0.0/16 for a future hub. Dev AKS now uses Azure CNI Overlay with Cilium, Entra RBAC, no public node IPs, workload identity and network policies. Private endpoints, WAF, HA and DR are production design tasks. Do not expose the AKS API to all IPs as a workaround for hosted-agent access.
 
 ## 2. Prerequisites
 
@@ -624,16 +624,176 @@ The negative test used a temporary branch with the YAML main-only condition remo
 
 I bootstrapped remote state locally, then moved routine planning to Azure DevOps using federated authentication and scoped RBAC. GitHub protects main, and resource-level checks prevent unauthorized branches from consuming the Azure connection or secret variable group even if YAML is modified. I validated both allowed and denied execution and resolved cross-platform provider checksums and input differences.
 
-See [the interview guide](devsecops-interview-guide.md) for short answers covering Phases 1–3. Remaining work: restrict classic pipeline creation and verify resource permissions, implement blocking security gates and private connectivity, resolve AKS API access for hosted agents, add monitoring, and design apply approvals and privileges. Public storage endpoint remains a lab exception; production is blocked until addressed. No new Azure resources were required for Phase 3.
+See [the interview guide](devsecops-interview-guide.md) for short answers covering Phases 1–3. At the end of Phase 3, remaining work included: restrict classic pipeline creation and verify resource permissions, implement blocking security gates and private connectivity, resolve AKS API access for hosted agents, add monitoring, and design apply approvals and privileges. Public storage endpoint remains a lab exception; production is blocked until addressed. No new Azure resources were required for Phase 3. Phase 4 subsequently implemented the Dev apply pipeline and AKS access, as documented below.
 
-## 6. Remaining implementation roadmap
+## 6. Phase 4 — Dev infrastructure, AKS deployment and Kubernetes verification
+
+### 6.1 Scope, implementation status and resource inventory
+
+Phase 4 provisioned **Dev only** in Azure Central India using reusable Terraform modules. Production architecture is planned but has not been provisioned. The infrastructure deploys from `terraform/environments/dev`, using modules in `terraform/modules/{networking,acr,keyvault,aks}`. Infrastructure source remains in GitHub, and Azure DevOps runs the Terraform workflow.
+
+| Resource / setting | Verified Dev configuration |
+|---|---|
+| Subscription | Azure subscription 1 |
+| Resource group | `rg-devsecops-dev-ci` |
+| Azure location | `centralindia` |
+| VNet / CIDR | `vnet-devsecops-dev-ci` / `10.10.0.0/16` |
+| AKS subnet / CIDR | `snet-aks-dev-ci` / `10.10.1.0/24` |
+| AKS NSG | `nsg-aks-dev-ci` |
+| ACR | `acrdevsecopsdevci` (Basic), `acrdevsecopsdevci.azurecr.io` |
+| Key Vault | `kv-devsecops-dev-ci` (Standard) |
+| AKS control-plane identity | `id-aks-devsecops-dev-ci` (user-assigned) |
+| AKS cluster | `aks-devsecops-dev-ci` |
+| Kubernetes | `1.36.6`, Free tier, KubernetesOfficial support plan |
+| System node pool | `system`, one `Standard_D4s_v3` node, 64 GiB OS disk, no autoscaling |
+| Node OS / runtime observed | Ubuntu 24.04.5 LTS / containerd 2.3.7 |
+| AKS status at documentation milestone | **Stopped after successful verification** |
+
+A successful AKS provisioning response is not itself a complete verification: this phase also checked the Terraform state, Kubernetes node readiness and `kube-system` workloads.
+
+### 6.2 Remote state, managed identities and permissions
+
+The Dev backend uses the existing Azure storage account `stdevsecopstfstate1234`, the **`dev`** blob container and key **`dev.tfstate`** in the bootstrap state resource group `rg-devsecops-tfstate-ci`. It uses Entra-based backend authentication and Azure Blob locking; bootstrap and future Prod have separate containers. A shared state account remains a lab compromise, not complete environment isolation.
+
+AKS uses a user-assigned control-plane managed identity. Terraform grants that identity **Network Contributor at the AKS subnet scope**, and the AKS module depends on the assignment. This is distinct from the Azure DevOps pipeline identity.
+
+The Dev pipeline's WIF service connection is `sc-azure-dev-wif`. Its principal has Contributor on the **Dev resource group**. The separate ability to create the AKS subnet Network Contributor assignment is granted through a condition-limited Role Based Access Control Administrator assignment scoped to that subnet, constrained to the required role and managed identity. It is not unrestricted subscription-wide User Access Administrator.
+
+For Kubernetes access, the cluster uses Microsoft Entra authentication and **Azure RBAC for Kubernetes authorization**. Local cluster accounts are disabled. The human Dev administrator was assigned **Azure Kubernetes Service RBAC Cluster Admin on this cluster**, after the first `kubectl get nodes` returned Forbidden. This lab-level administrator assignment must not be reused as a general application delivery identity.
+
+### 6.3 AKS networking, identity and security decisions
+
+| Setting | Dev choice |
+|---|---|
+| Network plugin / mode | `azure` / `overlay` |
+| Data plane / network policy | `cilium` / `cilium` |
+| Pod CIDR | `10.100.0.0/16` |
+| Service CIDR / DNS | `10.200.0.0/16` / `10.200.0.10` |
+| Load balancer / outbound | Standard / `loadBalancer` |
+| Public IP on node | Disabled |
+| AKS API | Public endpoint, restricted to explicitly authorized client CIDR(s) |
+| Entra Kubernetes RBAC | Enabled |
+| Local accounts | Disabled |
+| OIDC issuer / Workload Identity | Enabled |
+| Azure Policy add-on | Enabled |
+| Node provisioning | Manual |
+
+The **public-restricted API endpoint is a deliberate Dev compromise**, not a declaration that the cluster is private. Do not widen it to `0.0.0.0/0` to allow CI agents. A future private Prod cluster needs an appropriate private network path and agent strategy. AKS Workload Identity is enabled, but application service-account federation has not yet been built or tested.
+
+### 6.4 Azure DevOps Dev Terraform pipeline
+
+Source: [`pipelines/terraform.yml`](../pipelines/terraform.yml). Pipeline name: `terraform-dev`. The pipeline has no automatic trigger and accepts a manually selected `action` parameter:
+
+- `plan` (default): run checks and a Terraform plan; **no apply**.
+- `apply`: create an **exact saved plan**, publish it as pipeline artifact `dev-tfplan`, wait for `terraform-dev-apply` environment approval, then apply that saved plan via WIF.
+
+Execution is limited by the pipeline's main-branch and manual-run conditions. The YAML uses a Microsoft-hosted Ubuntu 24.04 agent, Terraform 1.16.1 and Trivy 0.77.0, verifies downloaded archives with release checksums, checks Terraform formatting, runs Trivy configuration scanning in **non-blocking reporting mode**, initializes/validates and plans. Its Azure CLI task obtains an OIDC token via `sc-azure-dev-wif`; no stored Azure client secret is needed. Environment approval controls apply; it does not make the non-blocking security scan a release gate.
+
+The Azure DevOps variable `AKS_AUTHORIZED_IP_RANGES` is stored as a **plain CIDR value** (no surrounding quotes or brackets), for example `203.0.113.10/32`. The Plan task converts this to the `list(string)` Terraform variable safely:
+
+```bash
+export TF_VAR_aks_authorized_ip_ranges="$(printf '["%s"]' "$AKS_AUTHORIZED_IP_RANGES")"
+```
+
+The `203.0.113.10` address is an **example documentation IP**; replace it with the current trusted client IP/CIDR. The same variable must be deliberately reviewed when the administrator's public IP changes. The saved plan is sensitive infrastructure data; restrict pipeline artifact/read access.
+
+### 6.5 Deployment order and recorded Terraform results
+
+Dev resource provisioning proceeded incrementally: resource group, VNet/subnet/NSG, ACR, Key Vault and the user-assigned AKS identity were already in the Dev Terraform state. The approved AKS deployment plan then reported:
+
+```text
+Plan: 2 to add, 0 to change, 0 to destroy.
+```
+
+The two planned additions were:
+
+```text
+azurerm_role_assignment.aks_subnet_network_contributor
+module.aks.azurerm_kubernetes_cluster.this
+```
+
+The apply was run through the manually invoked `terraform-dev` pipeline using `action = apply`, with an environment approval. The subsequent Azure CLI and Terraform state checks independently confirmed both resources existed. The Terraform state check included `module.aks.azurerm_kubernetes_cluster.this` and `azurerm_role_assignment.aks_subnet_network_contributor` alongside the existing Dev resources. Do not infer unrelated application readiness from successful infrastructure provisioning.
+
+### 6.6 Troubleshooting encountered and fixes
+
+| Symptom | Diagnosis | Resolution / evidence |
+|---|---|---|
+| Terraform `Invalid number literal` for `aks_authorized_ip_ranges` | Pipeline supplied a plain CIDR as a Terraform expression although the variable is `list(string)` | Use `printf '["%s"]'` to build the one-element Terraform list; rerun Plan from merged `main`; plan succeeded |
+| `az aks get-credentials` warned that `kubelogin` was required | Entra authentication requires client token acquisition | Install `kubelogin`, then `kubelogin convert-kubeconfig -l azurecli` |
+| `kubectl get nodes` returned `Forbidden` for the signed-in user | Authentication succeeded; Kubernetes Azure RBAC authorization was missing | Assign `Azure Kubernetes Service RBAC Cluster Admin` at **AKS cluster scope**, verify assignment, retry |
+| `az aks stop` returned missing resource group/name | CLI command needs explicit target arguments | Provide `--resource-group rg-devsecops-dev-ci --name aks-devsecops-dev-ci` |
+
+Kubernetes access should not be recovered by enabling local accounts, granting broad subscription permissions, or making the API unrestricted.
+
+### 6.7 Kubernetes connectivity and runtime verification
+
+Connect from the authorized Mac after the cluster is running:
+
+```bash
+az account set --subscription "Azure subscription 1"
+az aks get-credentials \
+  --resource-group rg-devsecops-dev-ci \
+  --name aks-devsecops-dev-ci
+
+# Installed once using Homebrew when prompted:
+# brew install Azure/kubelogin/kubelogin
+kubelogin convert-kubeconfig -l azurecli
+kubectl get nodes -o wide
+kubectl get pods -n kube-system
+```
+
+**Observed evidence:** Azure CLI showed `ProvisioningState=Succeeded`, `PowerState=Running`, Kubernetes `1.36.6`; one system node `aks-system-36753472-vmss000001` was **Ready**, internal IP `10.10.1.4`, no external IP, Ubuntu 24.04.5 LTS, containerd `2.3.7-6`. All 19 listed `kube-system` pods had **Running** status and were fully Ready. Checked workloads included Azure CNS, Azure IP masquerade, Cilium and Cilium Operator, CoreDNS, Azure Policy and its webhook, Workload Identity webhook, CSI Disk/File drivers, Konnectivity Agent and Metrics Server.
+
+Both Workload Identity webhook pods showed a single previous restart at the time of inspection, but were `1/1 Running`. Monitor for ongoing restarts when the cluster is next started; a single observed restart is not proof of a continuing incident.
+
+This validates connectivity, basic Kubernetes authorization and initial system health. It does **not** constitute load testing, disaster recovery validation, private endpoint validation, container deployment verification or production acceptance.
+
+### 6.8 Cost management and stop/start operations
+
+The configured monthly budget is **INR 2,000** and produces alerts; **it is not a spending cap**. The single `Standard_D4s_v3` node can exceed that target if left running continuously. The Dev operating procedure is to start the cluster only for a planned verification/deployment session, then stop it after tests.
+
+```bash
+az aks start \
+  --resource-group rg-devsecops-dev-ci \
+  --name aks-devsecops-dev-ci
+
+az aks show \
+  --resource-group rg-devsecops-dev-ci \
+  --name aks-devsecops-dev-ci \
+  --query "{Name:name,ProvisioningState:provisioningState,PowerState:powerState.code}" \
+  --output table
+
+az aks stop \
+  --resource-group rg-devsecops-dev-ci \
+  --name aks-devsecops-dev-ci
+```
+
+After this milestone, the user verified the AKS cluster's **PowerState was Stopped**. Stopping reduces worker-node compute charges, but related managed disks, IP/network resources, ACR, storage and other services may still incur charges. Check Azure Cost Management periodically. Stop/start is an operational action, **not** a Terraform destroy or drift-remediation action.
+
+### 6.9 Outstanding risks and next milestone
+
+The latest recorded AKS IaC scan had **no High/Critical findings** but identified the following deferred items:
+
+- **AZU-0040 (Medium):** Azure Monitor OMS logging configuration not implemented.
+- **AZU-0065 (Medium):** restricted-public AKS API rather than private cluster.
+- **AZU-0067 (Low):** customer-managed disk encryption not configured.
+
+Trivy is reporting-only in this Dev pipeline, by explicit lab choice. These findings remain open. Production should require a reviewed security baseline and appropriate gates. Also pending: AKS-to-ACR image pull access, application and image build, namespace-scoped deploy identities, Helm/CD, secrets consumption, observability, private network design, backup/DR, and environment separation.
+
+**Phase 4 is complete for infrastructure deployment and initial Kubernetes connectivity only.** The next milestone is **ACR-to-AKS integration and application delivery**, which has not been validated yet.
+
+### 6.10 Interview-ready summary (60 seconds)
+
+> I built an Azure Dev Kubernetes infrastructure with reusable Terraform modules and deployed it using an Azure DevOps manual pipeline authenticated with Workload Identity Federation. The pipeline generated a saved plan and required a deployment-environment approval. AKS uses a dedicated managed identity with subnet-scoped networking permissions, Azure CNI Overlay with Cilium, a restricted public API, Microsoft Entra authentication, Azure RBAC, OIDC Workload Identity and Azure Policy. I resolved a list-variable formatting error in the pipeline and a Kubernetes RBAC Forbidden error, then verified a Ready worker node and healthy system workloads. I stopped the cluster after validation to control costs. I am documenting deferred monitoring, private-network and security hardening work separately instead of claiming production readiness.
+
+## 7. Remaining implementation roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Repository and tools | Completed |
 | 2 | Bootstrap, remote state, budget | Completed; security debt open |
 | 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Completed (plan-only) |
-| 4 | Dev VNet, AKS, ACR, Key Vault, reusable Terraform modules | Pending |
+| 4 | Dev VNet, AKS, ACR, Key Vault, Terraform modules, approval-gated Dev apply and initial Kubernetes health | **Infrastructure and Kubernetes connectivity verified; ACR-to-AKS integration pending** |
 | 5 | FastAPI, frontend, PostgreSQL, Docker | Pending |
 | 6 | CI, tests, SonarQube, Trivy, immutable images | Pending |
 | 7 | Helm, CD, approvals, rollback | Pending |
@@ -641,11 +801,11 @@ See [the interview guide](devsecops-interview-guide.md) for short answers coveri
 | 9 | Security hardening and end-to-end validation | Pending |
 | 10 | Production private connectivity, HA, DR and governance | Pending |
 
-## 7. References and maintenance
+## 8. References and maintenance
 
 - Azure landing zones: https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/
 - AKS baseline: https://learn.microsoft.com/en-us/azure/architecture/reference-architectures/containers/aks/baseline-aks
 - Azure Verified Modules: https://azure.github.io/Azure-Verified-Modules/
 - Terraform Azure backend: https://developer.hashicorp.com/terraform/language/backend/azurerm
 
-After each validated milestone, update commands, expected outputs, decisions, troubleshooting, costs, open risks and phase status. Commit documentation with the corresponding implementation or a separate documentation commit. Do not mark future work completed. This edition reconstructs the implementation from the recorded conversation; code examples are functionally intended equivalents with shortened descriptions and generic placeholders, not an independently tested copy of the repository. Check the committed code for exact implementation details.
+After each validated milestone, update commands, expected outputs, decisions, troubleshooting, costs, open risks and phase status. Phase 4 evidence records the observed deployment and Kubernetes connectivity checks, not an independent production audit. Commit documentation with the corresponding implementation or a separate documentation commit. Do not mark future work completed. This edition reconstructs the implementation from the recorded conversation; code examples are functionally intended equivalents with shortened descriptions and generic placeholders, not an independently tested copy of the repository. Check the committed code for exact implementation details.
