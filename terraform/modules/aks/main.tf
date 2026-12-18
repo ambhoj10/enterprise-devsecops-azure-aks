@@ -36,11 +36,19 @@ resource "azurerm_kubernetes_cluster" "this" {
     auto_scaling_enabled        = false
     vnet_subnet_id              = var.aks_subnet_id
     temporary_name_for_rotation = "systemtemp"
-
     os_disk_size_gb        = 64
     node_public_ip_enabled = false
 
+    # Match the existing Azure AKS node pool upgrade settings.
+    # Prevent unintended node pool changes during unrelated applies.
+    upgrade_settings {
+      max_surge                     = "10%"
+      drain_timeout_in_minutes      = 0
+      node_soak_duration_in_minutes = 0
+    }
+
     tags = var.tags
+
   }
 
   network_profile {
