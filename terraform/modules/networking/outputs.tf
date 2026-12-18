@@ -18,8 +18,3 @@ output "aks_nsg_id" {
   description = "AKS Network Security Group resource ID"
   value       = azurerm_network_security_group.aks.id
 }
-
-output "postgres_subnet_id" {
-  description = "Dedicated PostgreSQL Flexible Server subnet resource ID"
-  value       = azurerm_subnet.postgres.id
-}

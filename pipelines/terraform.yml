@@ -21,8 +21,8 @@ pool:
 variables:
   - name: TERRAFORM_VERSION
     value: '1.16.1'
+
   - group: vg-terraform-dev-common
-  - group: vg-terraform-dev-postgresql
 
   - name: TRIVY_VERSION
     value: '0.77.0'
@@ -166,8 +166,6 @@ stages:
 
             env:
               AKS_AUTHORIZED_IP_RANGES: $(AKS_AUTHORIZED_IP_RANGES)
-              TF_VAR_postgres_server_name: $(POSTGRES_SERVER_NAME)
-              TF_VAR_postgres_admin_group_object_id: $(POSTGRES_ADMIN_GROUP_OBJECT_ID)
 
           - task: PublishPipelineArtifact@1
             displayName: 'Publish Dev Terraform Plan'
