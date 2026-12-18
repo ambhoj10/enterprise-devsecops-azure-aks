@@ -38,3 +38,14 @@ variable "aks_authorized_ip_ranges" {
     error_message = "Provide approved IP ranges. Unrestricted API access is not allowed."
   }
 }
+# PostgreSQL Flexible Server configuration
+
+variable "postgres_server_name" {
+  description = "Globally unique PostgreSQL Flexible Server name"
+  type        = string
+}
+
+variable "postgres_admin_group_object_id" {
+  description = "Microsoft Entra Object ID of the PostgreSQL administrator group"
+  type        = string
+}
