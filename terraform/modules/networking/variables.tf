@@ -39,15 +39,3 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
-
-# PostgreSQL Flexible Server private networking
-
-variable "postgres_subnet_name" {
-  description = "Dedicated PostgreSQL Flexible Server subnet name"
-  type        = string
-}
-
-variable "postgres_subnet_cidr" {
-  description = "Dedicated PostgreSQL Flexible Server subnet CIDR"
-  type        = string
-}

@@ -22,11 +22,8 @@ module "networking" {
   aks_subnet_name = "snet-aks-dev-ci"
   aks_subnet_cidr = "10.10.1.0/24"
 
-  aks_nsg_name         = "nsg-aks-dev-ci"
-  postgres_subnet_name = "snet-postgres-dev-ci"
-  postgres_subnet_cidr = "10.10.2.0/24"
-
-  tags = var.tags
+  aks_nsg_name = "nsg-aks-dev-ci"
+  tags         = var.tags
 }
 
 # Azure Container Registry
@@ -84,32 +81,4 @@ module "aks" {
   ]
 
   tags = var.tags
-}
-# ReleaseGuard - Azure Database for PostgreSQL Flexible Server
-# Private networking and Microsoft Entra-only authentication
-
-module "postgresql" {
-  source = "../../modules/postgresql"
-
-  name                = var.postgres_server_name
-  resource_group_name = azurerm_resource_group.dev.name
-  location            = azurerm_resource_group.dev.location
-
-  # Dedicated PostgreSQL subnet
-  delegated_subnet_id = module.networking.postgres_subnet_id
-
-  # PostgreSQL Private DNS
-  private_dns_zone_id = azurerm_private_dns_zone.postgres.id
-
-  # Microsoft Entra authentication
-  tenant_id             = data.azurerm_client_config.current.tenant_id
-  admin_group_object_id = var.postgres_admin_group_object_id
-  admin_group_name      = "sg-releaseguard-db-admins-dev"
-
-  tags = var.tags
-
-  # DNS must be linked before PostgreSQL provisioning
-  depends_on = [
-    azurerm_private_dns_zone_virtual_network_link.postgres
-  ]
 }
