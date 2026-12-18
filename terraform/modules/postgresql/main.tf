@@ -8,7 +8,7 @@ resource "azurerm_postgresql_flexible_server" "this" {
 
   # Database configuration
   version    = "16"
-  sku_name   = "B_Standard_B1ms"
+  sku_name = "B_Standard_B2s"
   storage_mb = 32768
 
   # Private VNet integration
