@@ -1,0 +1,21 @@
+# PostgreSQL configuration for AKS Dev
+
+image:
+  repository: postgres
+  tag: "16"
+  pullPolicy: IfNotPresent
+
+database:
+  name: releaseguard
+  username: releaseguard
+  existingSecret: releaseguard-postgresql-auth
+  passwordKey: password
+
+service:
+  type: ClusterIP
+  port: 5432
+
+persistence:
+  enabled: true
+  size: 5Gi
+  storageClassName: managed-csi
