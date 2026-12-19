@@ -139,6 +139,77 @@ The Azure DevOps variable remains a plain `/32` CIDR; Terraform receives a one-e
 **60. What AKS security findings remain?** The recorded IaC scan had three findings: AZU-0040 (Azure Monitor/OMS diagnostics), AZU-0065 (restricted public rather than private API) and AZU-0067 (customer-managed disk encryption). They are open/deferred, not remediated.
 
 **61. What changes would you make for Production?** Private API and agent connectivity, multi-node or multi-zone resilience, stricter human and workload RBAC, hardened observability/security gates, application network policies, controlled secret integration, tested recovery and separated production boundaries.
+## Phase 5 — ReleaseGuard backend, Docker, PostgreSQL and Helm
+
+### Q1. Explain the ReleaseGuard deployment architecture.
+
+ReleaseGuard is a minimal FastAPI reference application used to demonstrate DevSecOps platform engineering. The backend runs in a Kubernetes Deployment, exposed internally through a ClusterIP Service. PostgreSQL runs as a StatefulSet with a persistent volume. Helm manages the database and backend independently, while Sealed Secrets provides the Kubernetes Secret containing database credentials.
+
+The local environment uses Minikube. Azure AKS, ACR publishing and application CD are planned for a later phase.
+
+### Q2. Why use a multi-stage Dockerfile?
+
+A multi-stage build separates dependency installation from the final application runtime. The builder installs Python dependencies and the runtime copies only the required installed packages and application files. This reduces unnecessary build tooling in the runtime image and helps control image size and attack surface. The final container uses a non-root identity with UID/GID 10001.
+
+### Q3. What is the difference between liveness and readiness probes?
+
+A liveness probe determines whether Kubernetes should restart an unhealthy container. The ReleaseGuard `/health` endpoint checks application responsiveness.
+
+A readiness probe determines whether a Pod should receive Service traffic. ReleaseGuard `/ready` queries PostgreSQL using `SELECT 1`; it returns HTTP 503 if the database is unavailable. Readiness failure removes the Pod from ready Service endpoints without necessarily restarting it.
+
+### Q4. Why use a StatefulSet for PostgreSQL and a Deployment for FastAPI?
+
+PostgreSQL requires stable storage and predictable Pod identity, so it uses a StatefulSet with a persistent volume claim. FastAPI is stateless and can be replaced or scaled through a Deployment. PostgreSQL persistence was verified by recreating its Pod and checking the retained test data.
+
+### Q5. How does the backend connect to PostgreSQL?
+
+Both applications run in the `releaseguard` namespace. The backend uses the internal DNS name `releaseguard-postgresql` on TCP port 5432. Database name and username are configured through environment variables. The password comes from the existing Kubernetes Secret `releaseguard-postgresql-auth` via `secretKeyRef`.
+
+This avoids hardcoding plaintext credentials in the Helm chart.
+
+### Q6. What problem does Sealed Secrets solve?
+
+Plain Kubernetes Secrets are not safe to commit in plaintext-equivalent form because their data fields are merely base64 encoded. Sealed Secrets lets us commit an encrypted Kubernetes manifest that the controller can decrypt into a Secret inside the cluster.
+
+The encryption key is associated with the controller. A manifest sealed for the local Minikube controller cannot automatically be decrypted by a separately installed controller on AKS. Key backup and lifecycle management need to be planned.
+
+### Q7. Why maintain separate Helm releases?
+
+PostgreSQL and FastAPI have different update and rollback requirements. We installed PostgreSQL using release name `releaseguard` and the backend using `releaseguard-api`. Distinct releases prevent one chart upgrade from deleting resources owned by the other release, and they permit independent lifecycle management.
+
+### Q8. What is the purpose of ClusterIP Services?
+
+ClusterIP provides internal Kubernetes networking without exposing the workloads directly to the public internet. ReleaseGuard uses one internal Service for its API and one for PostgreSQL. We used `kubectl port-forward` for local HTTP verification.
+
+### Q9. What does imagePullPolicy IfNotPresent mean?
+
+Kubernetes uses an image already present in the node's container runtime if it is available. For local testing, we loaded `releaseguard-backend:0.1.0` into Minikube and configured `IfNotPresent`. For AKS deployment, the delivery pipeline will publish the versioned application image to ACR and configure the deployment accordingly.
+
+### Q10. Which container and Pod security controls were implemented?
+
+The backend runs as a non-root user, disallows privilege escalation, drops Linux capabilities and uses the RuntimeDefault seccomp profile. CPU and memory requests and limits are also configured.
+
+These controls reduce risk but do not establish complete production hardening.
+
+### Q11. How did you verify the local deployment?
+
+We verified that the backend Deployment was 1/1 Ready and the PostgreSQL Pod was Running. We then forwarded the backend ClusterIP Service to localhost and tested two HTTP endpoints. `/health` returned HTTP 200 with `{"status":"healthy"}`; `/ready` returned HTTP 200 with `{"status":"ready","database":"connected"}`. This demonstrated Service routing, API availability and working database connectivity.
+
+### Q12. What would you do if the backend Pod was Running but not Ready?
+
+Inspect the Pod with `kubectl describe pod`, check application logs, review readiness-probe failures and verify the PostgreSQL Service DNS, port and database credentials. Check whether the PostgreSQL Pod is healthy and whether the expected Secret and key exist. Avoid disabling readiness checks simply to make the Pod appear healthy.
+
+### Q13. How would you troubleshoot CrashLoopBackOff?
+
+Inspect `kubectl describe pod`, `kubectl logs --previous`, container exit codes, environment configuration, image architecture and security context. Determine whether the process exits because of missing configuration, insufficient resources, incompatible dependencies or an application failure. Correct the cause before redeploying.
+
+### Q14. What security findings remain open?
+
+Trivy reported image vulnerabilities, while scans of the PostgreSQL Helm configuration found HIGH misconfigurations involving container security controls and read-only root filesystem settings. These are documented technical debt, not resolved controls. The dedicated hardening phase will address them and establish automated security policies.
+
+### Q15. What comes next in the DevSecOps lifecycle?
+
+Implement automated quality and security gates using Ruff, Pytest, Docker build and Trivy in Azure DevOps. Follow that with ACR image publishing, versioned artifacts, Helm-based AKS deployment, environment approvals, rollback validation and observability. These are planned activities, not completed deployment evidence.
 
 ## Senior-level scenario follow-ups
 
