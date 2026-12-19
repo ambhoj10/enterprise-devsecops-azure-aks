@@ -1,0 +1,121 @@
+# ReleaseGuard Backend CI Pipeline
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - app/backend/*
+      - pipelines/releaseguard-backend-ci.yml
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - app/backend/*
+      - pipelines/releaseguard-backend-ci.yml
+
+pool:
+  vmImage: ubuntu-24.04
+
+stages:
+  - stage: CodeQuality
+    displayName: "Code Quality and Unit Tests"
+
+    jobs:
+      - job: ValidateBackend
+        displayName: "Ruff and Pytest"
+
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          - task: UsePythonVersion@0
+            displayName: "Use Python 3.13"
+            inputs:
+              versionSpec: "3.13"
+
+          - bash: |
+              set -euo pipefail
+              python -m pip install -r requirements-dev.txt
+              python -m pip check
+            workingDirectory: app/backend
+            displayName: "Install Python dependencies"
+
+          - bash: |
+              set -euo pipefail
+              python -m ruff check app/ tests/
+            workingDirectory: app/backend
+            displayName: "Ruff code quality"
+
+          - bash: |
+              set -euo pipefail
+              mkdir -p "$(Common.TestResultsDirectory)"
+              python -m pytest tests/ -v \
+                --junitxml="$(Common.TestResultsDirectory)/pytest-results.xml"
+            workingDirectory: app/backend
+            displayName: "Pytest unit tests"
+            env:
+              POSTGRES_PASSWORD: test-only-placeholder
+
+          - task: PublishTestResults@2
+            displayName: "Publish Pytest results"
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: pytest-results.xml
+              searchFolder: "$(Common.TestResultsDirectory)"
+              failTaskOnFailedTests: true
+  - stage: DockerBuild
+    displayName: "Docker Image Build"
+    dependsOn: CodeQuality
+
+    jobs:
+      - job: BuildBackend
+        displayName: "Build ReleaseGuard Backend Image"
+
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          - bash: |
+              set -euo pipefail
+
+              docker build \
+                --tag releaseguard-backend:$(Build.BuildId) \
+                --file app/backend/Dockerfile \
+                app/backend
+
+              docker image inspect \
+                releaseguard-backend:$(Build.BuildId)
+            displayName: "Build and verify Docker image"
+          - bash: |
+              set -euo pipefail
+
+              TRIVY_VERSION="0.77.0"
+              PACKAGE="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+              BASE_URL="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+
+              cd "$(Agent.TempDirectory)"
+
+              curl -fsSLO "${BASE_URL}/${PACKAGE}"
+              curl -fsSLO "${BASE_URL}/trivy_${TRIVY_VERSION}_checksums.txt"
+
+              grep " ${PACKAGE}$" \
+                "trivy_${TRIVY_VERSION}_checksums.txt" \
+                | sha256sum -c -
+
+              tar -xzf "${PACKAGE}" trivy
+              chmod +x trivy
+
+              ./trivy image \
+                --scanners vuln \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                "releaseguard-backend:$(Build.BuildId)"
+            displayName: "Trivy image vulnerability scan"
