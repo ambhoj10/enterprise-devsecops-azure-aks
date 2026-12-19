@@ -1,0 +1,12 @@
+# AKS Dev environment-specific configuration
+
+replicaCount: 1
+
+image:
+  repository: acrdevsecopsdevci.azurecr.io/releaseguard-backend
+  tag: "79"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8000
