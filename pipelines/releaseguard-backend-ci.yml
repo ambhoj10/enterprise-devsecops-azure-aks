@@ -119,3 +119,37 @@ stages:
                 --exit-code 0 \
                 "releaseguard-backend:$(Build.BuildId)"
             displayName: "Trivy image vulnerability scan"
+          - task: AzureCLI@2
+            displayName: "Publish Docker image to ACR"
+            condition: |
+              and(
+                succeeded(),
+                eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+                ne(variables['Build.Reason'], 'PullRequest')
+              )
+            inputs:
+              azureSubscription: "sc-azure-dev-wif"
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+
+                ACR_NAME="acrdevsecopsdevci"
+                ACR_LOGIN_SERVER="${ACR_NAME}.azurecr.io"
+                IMAGE_NAME="releaseguard-backend"
+                IMAGE_TAG="$(Build.BuildId)"
+
+                echo "Logging into Azure Container Registry"
+                az acr login --name "$ACR_NAME"
+
+                echo "Tagging Docker image"
+                docker tag \
+                  "${IMAGE_NAME}:${IMAGE_TAG}" \
+                  "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}"
+
+                echo "Pushing Docker image to ACR"
+                docker push \
+                  "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}"
+
+                echo "Image published successfully"
+                echo "${ACR_LOGIN_SERVER}/${IMAGE_NAME}:${IMAGE_TAG}"
