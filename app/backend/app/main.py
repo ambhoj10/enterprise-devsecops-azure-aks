@@ -4,7 +4,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.db.session import engine
 
-
 app = FastAPI(
     title="ReleaseGuard API",
     description="Release readiness and risk assessment platform",
