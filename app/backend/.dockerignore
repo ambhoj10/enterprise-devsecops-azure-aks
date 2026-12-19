@@ -1,0 +1,37 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Git and editor files
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*secret*.yaml
+*secret*.yml
+
+# Testing and reports
+tests/
+.coverage
+coverage/
+htmlcov/
+test-results.xml
+
+# Documentation and temporary files
+*.log
+*.tmp
+.gitkeep

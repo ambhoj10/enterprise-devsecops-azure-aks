@@ -1,0 +1,13 @@
+apiVersion: v2
+name: releaseguard-backend
+description: Helm chart for ReleaseGuard FastAPI backend
+type: application
+
+version: 0.1.0
+appVersion: "0.1.0"
+
+keywords:
+  - releaseguard
+  - fastapi
+  - devsecops
+  - kubernetes
