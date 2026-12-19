@@ -785,6 +785,107 @@ Trivy is reporting-only in this Dev pipeline, by explicit lab choice. These find
 ### 6.10 Interview-ready summary (60 seconds)
 
 > I built an Azure Dev Kubernetes infrastructure with reusable Terraform modules and deployed it using an Azure DevOps manual pipeline authenticated with Workload Identity Federation. The pipeline generated a saved plan and required a deployment-environment approval. AKS uses a dedicated managed identity with subnet-scoped networking permissions, Azure CNI Overlay with Cilium, a restricted public API, Microsoft Entra authentication, Azure RBAC, OIDC Workload Identity and Azure Policy. I resolved a list-variable formatting error in the pipeline and a Kubernetes RBAC Forbidden error, then verified a Ready worker node and healthy system workloads. I stopped the cluster after validation to control costs. I am documenting deferred monitoring, private-network and security hardening work separately instead of claiming production readiness.
+## 6A. Phase 5 — ReleaseGuard backend and local Kubernetes deployment
+
+### Objective and implementation scope
+
+Establish a small, operationally realistic workload to exercise Docker, Kubernetes, Helm, PostgreSQL, persistent storage, Kubernetes Secrets and service health checks. The reference application is intentionally minimal. Application feature development is not the focus of this DevSecOps project.
+
+### Components implemented
+
+- Local Kubernetes: Minikube profile and context `releaseguard-local`; namespace `releaseguard`.
+- PostgreSQL 16: Helm-managed StatefulSet, internal ClusterIP and headless Services, 5Gi persistent volume claim.
+- Secret delivery: Sealed Secrets controller encrypts a namespace-scoped Secret manifest; PostgreSQL and the backend consume `releaseguard-postgresql-auth`.
+- FastAPI: `GET /health` for process health and `GET /ready` for PostgreSQL readiness.
+- Docker: multi-stage build based on Python 3.13 slim; application runs as non-root UID/GID 10001.
+- Backend Helm chart: Deployment and internal Service, one replica, resource requests and limits, Kubernetes probes, security settings and environment-based database configuration.
+- Separate Helm releases: `releaseguard` for PostgreSQL and `releaseguard-api` for backend. Reusing the PostgreSQL release name would replace its Helm-managed resources.
+
+### Repository paths
+
+- `app/backend/Dockerfile`
+- `app/backend/.dockerignore`
+- `app/backend/requirements.txt`
+- `app/backend/app/main.py`
+- `app/backend/app/core/config.py`
+- `app/backend/app/db/session.py`
+- `helm/postgresql/`
+- `helm/postgresql/sealed-secrets/postgresql-local.yaml`
+- `helm/releaseguard-backend/Chart.yaml`
+- `helm/releaseguard-backend/values.yaml`
+- `helm/releaseguard-backend/templates/deployment.yaml`
+- `helm/releaseguard-backend/templates/service.yaml`
+
+### Deployment validation commands
+
+Run from repository root. Confirm that Minikube, PostgreSQL and its Secret are ready first.
+
+```bash
+minikube -p releaseguard-local status
+kubectl --context releaseguard-local -n releaseguard get pods,pvc,secret
+
+helm lint helm/releaseguard-backend
+
+helm template releaseguard-api helm/releaseguard-backend \
+  --namespace releaseguard \
+  > /tmp/releaseguard-backend-rendered.yaml
+
+minikube -p releaseguard-local image load releaseguard-backend:0.1.0
+
+minikube -p releaseguard-local image ls | grep releaseguard-backend
+
+helm upgrade --install releaseguard-api helm/releaseguard-backend \
+  --namespace releaseguard \
+  --kube-context releaseguard-local \
+  --wait --timeout 5m
+
+kubectl --context releaseguard-local -n releaseguard \
+  get deployments,pods,services
+
+helm list --kube-context releaseguard-local -n releaseguard
+```
+
+For local development, `IfNotPresent` permits Kubernetes to run the locally loaded image. For AKS, publish versioned images to Azure Container Registry and configure the Helm image repository and tag through the deployment pipeline.
+
+### HTTP smoke testing
+
+Open a separate terminal and keep port forwarding active:
+
+```bash
+kubectl --context releaseguard-local -n releaseguard \
+  port-forward service/releaseguard-api-backend 18000:8000
+```
+
+From a second terminal:
+
+```bash
+curl -i http://127.0.0.1:18000/health
+curl -i http://127.0.0.1:18000/ready
+```
+
+Observed results: both HTTP 200; `/health` returned `{"status":"healthy"}`; `/ready` returned `{"status":"ready","database":"connected"}`. Backend and PostgreSQL pods were each 1/1 Running, with zero restarts. This verifies Kubernetes Service routing and application-to-PostgreSQL connectivity at the time tested.
+
+### Security and operational decisions
+
+- PostgreSQL is internal to Kubernetes; it is not exposed with a public Service.
+- Database credentials originate from an existing Kubernetes Secret populated by Sealed Secrets. Plaintext database credentials are not committed.
+- The backend runs without root privileges, disables privilege escalation, drops Linux capabilities and uses the RuntimeDefault seccomp profile.
+- The chart defines liveness and readiness checks and CPU/memory requests and limits.
+- PostgreSQL persistence was tested across Pod recreation. A 5Gi PVC was bound.
+- The Sealed Secrets encryption key is controller-specific. A manifest encrypted with the local controller key cannot automatically be decrypted by a separately installed AKS controller.
+- Minikube testing does not establish AKS deployment readiness, disaster recovery or production compliance.
+
+### Findings and open work
+
+- Trivy identified image vulnerabilities; fixes and enforcement are deferred to the security-hardening phase.
+- PostgreSQL Helm scanning reported HIGH misconfigurations, including container security context and read-only-root-filesystem gaps; remediation remains open.
+- Pytest test cases and automated quality gates are not implemented yet. Ruff, Pytest, Trivy, Docker build and image publishing belong to the next CI phase.
+- Backend deployment to Azure AKS, Azure Container Registry integration, approval-gated application CD and production hardening remain pending.
+
+### Git evidence
+
+Backend and Helm implementation was validated locally, then submitted in GitHub PR #14 and squash-merged to `main` as commit `97ddffe`. The PostgreSQL Helm deployment was previously merged as commit `b100f2d`.
+
 
 ## 7. Remaining implementation roadmap
 
@@ -794,9 +895,9 @@ Trivy is reporting-only in this Dev pipeline, by explicit lab choice. These find
 | 2 | Bootstrap, remote state, budget | Completed; security debt open |
 | 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Completed (plan-only) |
 | 4 | Dev VNet, AKS, ACR, Key Vault, Terraform modules, approval-gated Dev apply and initial Kubernetes health | **Infrastructure and Kubernetes connectivity verified; ACR-to-AKS integration pending** |
-| 5 | FastAPI, frontend, PostgreSQL, Docker | Pending |
-| 6 | CI, tests, SonarQube, Trivy, immutable images | Pending |
-| 7 | Helm, CD, approvals, rollback | Pending |
+| 5 | FastAPI backend, PostgreSQL, Docker, local Minikube | Completed locally; frontend deferred |
+| 6 | Ruff, Pytest, Trivy, CI, immutable images | Pending |
+| 7 | Helm, application CD, approvals, rollback | Local Helm deployment completed; automated CD pending |
 | 8 | Azure Monitor, Prometheus, Grafana, storage diagnostics | Pending |
 | 9 | Security hardening and end-to-end validation | Pending |
 | 10 | Production private connectivity, HA, DR and governance | Pending |
