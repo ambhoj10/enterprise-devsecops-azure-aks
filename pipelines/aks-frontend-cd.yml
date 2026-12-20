@@ -1,0 +1,205 @@
+# ReleaseGuard - Independent AKS Dev Frontend CD
+# Manual execution: validate (default) or deploy.
+# Reuses the existing aks-dev-app environment and WIF service connection.
+
+trigger: none
+pr: none
+
+parameters:
+  - name: action
+    displayName: Pipeline action
+    type: string
+    default: validate
+    values:
+      - validate
+      - deploy
+
+  - name: imageTag
+    displayName: Frontend CI Build ID
+    type: string
+    default: '89'
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  AKS_RG: 'rg-devsecops-dev-ci'
+  AKS_NAME: 'aks-devsecops-dev-ci'
+  ACR_NAME: 'acrdevsecopsdevci'
+  IMAGE_REPOSITORY: 'releaseguard-frontend'
+
+stages:
+  - stage: Validate
+    displayName: 'Validate Frontend Release'
+    condition: |
+      and(
+        succeeded(),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - job: ValidateFrontend
+        displayName: 'Validate Helm and ACR Image'
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          - bash: |
+              set -euo pipefail
+              [[ "$IMAGE_TAG" =~ ^[0-9]+$ ]] || {
+                echo 'Frontend image tag must be a numeric CI Build ID.'
+                exit 1
+              }
+
+              helm lint helm/releaseguard-frontend \
+                -f helm/releaseguard-frontend/values-aks-dev.yaml
+
+              helm template releaseguard-ui helm/releaseguard-frontend \
+                --namespace releaseguard \
+                -f helm/releaseguard-frontend/values-aks-dev.yaml \
+                --set-string "image.tag=$IMAGE_TAG" \
+                > "$(Agent.TempDirectory)/frontend-rendered.yaml"
+
+              grep -q 'kind: Deployment' "$(Agent.TempDirectory)/frontend-rendered.yaml"
+              grep -q 'kind: Service' "$(Agent.TempDirectory)/frontend-rendered.yaml"
+              grep -Fq "acrdevsecopsdevci.azurecr.io/releaseguard-frontend:$IMAGE_TAG" \
+                "$(Agent.TempDirectory)/frontend-rendered.yaml"
+              echo 'Frontend Helm validation passed.'
+            displayName: 'Lint and Render Frontend Helm Chart'
+            env:
+              IMAGE_TAG: ${{ parameters.imageTag }}
+
+          - task: AzureCLI@2
+            displayName: 'Verify AKS and Frontend ACR Image'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                [[ "$IMAGE_TAG" =~ ^[0-9]+$ ]] || {
+                  echo 'Frontend image tag must be a numeric CI Build ID.'
+                  exit 1
+                }
+
+                az aks show \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --query '{name:name,state:powerState.code}' \
+                  -o table
+
+                az acr repository show-tags \
+                  --name "$(ACR_NAME)" \
+                  --repository "$(IMAGE_REPOSITORY)" \
+                  --output tsv | grep -Fx -- "$IMAGE_TAG" > /dev/null
+
+                echo "Verified frontend image: $(ACR_NAME).azurecr.io/$(IMAGE_REPOSITORY):$IMAGE_TAG"
+            env:
+              IMAGE_TAG: ${{ parameters.imageTag }}
+
+  - stage: Deploy
+    displayName: 'Deploy Frontend to AKS Dev'
+    dependsOn: Validate
+    condition: |
+      and(
+        succeeded(),
+        eq('${{ parameters.action }}', 'deploy'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - deployment: DeployFrontend
+        displayName: 'Install Frontend Helm Release'
+        environment: aks-dev-app
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+                  persistCredentials: false
+
+                - bash: |
+                    set -euo pipefail
+                    PACKAGE_DIR="$(Agent.TempDirectory)/frontend-package"
+                    mkdir -p "$PACKAGE_DIR"
+                    cp -R helm/releaseguard-frontend "$PACKAGE_DIR/releaseguard-frontend"
+
+                    cat > "$PACKAGE_DIR/deploy.sh" <<'SCRIPT'
+                    #!/usr/bin/env bash
+                    set -euo pipefail
+                    IMAGE_TAG="$1"
+                    [[ "$IMAGE_TAG" =~ ^[0-9]+$ ]] || {
+                      echo 'Invalid frontend CI image tag.'
+                      exit 1
+                    }
+
+                    kubectl create namespace releaseguard \
+                      --dry-run=client -o yaml | kubectl apply -f -
+
+                    helm upgrade --install releaseguard-ui ./releaseguard-frontend \
+                      --namespace releaseguard \
+                      -f releaseguard-frontend/values-aks-dev.yaml \
+                      --set-string "image.tag=$IMAGE_TAG" \
+                      --atomic --wait --timeout 10m
+
+                    kubectl rollout status deployment/releaseguard-ui-frontend \
+                      -n releaseguard --timeout=300s
+
+                    kubectl get deployment,service,pods \
+                      -n releaseguard -l app.kubernetes.io/name=releaseguard-frontend
+                    SCRIPT
+                    chmod 700 "$PACKAGE_DIR/deploy.sh"
+                  displayName: 'Package Frontend Helm Chart'
+
+                - task: AzureCLI@2
+                  displayName: 'Deploy Frontend via AKS Run Command'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      [[ "$IMAGE_TAG" =~ ^[0-9]+$ ]] || {
+                        echo 'Invalid frontend CI image tag.'
+                        exit 1
+                      }
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+                      if [ "$STATE" != 'Running' ]; then
+                        echo "AKS must be running for deployment; state: $STATE"
+                        exit 1
+                      fi
+
+                      cd "$(Agent.TempDirectory)/frontend-package"
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "bash deploy.sh '$IMAGE_TAG'" \
+                        --file . \
+                        -o json > "$(Agent.TempDirectory)/aks-frontend-result.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ['AGENT_TEMPDIRECTORY'],
+                          'aks-frontend-result.json',
+                      )
+                      with open(path, encoding='utf-8') as handle:
+                          result = json.load(handle)
+
+                      print(result.get('logs', ''))
+                      if result.get('exitCode') != 0:
+                          raise SystemExit(
+                              f"AKS frontend deploy failed: exitCode={result.get('exitCode')}"
+                          )
+                      print('Frontend deployment verified')
+                      PY
+                  env:
+                    IMAGE_TAG: ${{ parameters.imageTag }}
