@@ -1,0 +1,141 @@
+
+# ReleaseGuard Frontend CI
+# GitHub PR: quality checks, build and security report
+# Main: same checks + publish versioned image to ACR
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - app/frontend/**
+      - pipelines/releaseguard-frontend-ci.yml
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - app/frontend/**
+      - pipelines/releaseguard-frontend-ci.yml
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  NODE_VERSION: '26.x'
+  TRIVY_VERSION: '0.77.0'
+  ACR_NAME: 'acrdevsecopsdevci'
+  IMAGE_NAME: 'releaseguard-frontend'
+
+stages:
+  - stage: CodeQuality
+    displayName: 'Frontend Code Quality'
+
+    jobs:
+      - job: ValidateFrontend
+        displayName: 'Lint and Build React Frontend'
+
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          - task: UseNode@1
+            displayName: 'Use Node.js'
+            inputs:
+              version: '$(NODE_VERSION)'
+
+          - bash: |
+              set -euo pipefail
+              npm ci
+              npm run lint
+              npm run build
+            workingDirectory: app/frontend
+            displayName: 'Install, Lint and Build'
+
+  - stage: DockerBuild
+    displayName: 'Docker Build and Security'
+    dependsOn: CodeQuality
+    condition: succeeded()
+
+    jobs:
+      - job: BuildFrontend
+        displayName: 'Build and Scan Frontend Image'
+
+        steps:
+          - checkout: self
+            clean: true
+            persistCredentials: false
+
+          - bash: |
+              set -euo pipefail
+
+              docker build \
+                --tag "$(IMAGE_NAME):$(Build.BuildId)" \
+                --file app/frontend/Dockerfile \
+                app/frontend
+
+              docker image inspect \
+                "$(IMAGE_NAME):$(Build.BuildId)"
+            displayName: 'Build Frontend Docker Image'
+
+          - bash: |
+              set -euo pipefail
+
+              cd "$(Agent.TempDirectory)"
+
+              VERSION="$(TRIVY_VERSION)"
+              PACKAGE="trivy_${VERSION}_Linux-64bit.tar.gz"
+              BASE_URL="https://github.com/aquasecurity/trivy/releases/download/v${VERSION}"
+
+              curl -fsSLO "${BASE_URL}/${PACKAGE}"
+              curl -fsSLO "${BASE_URL}/trivy_${VERSION}_checksums.txt"
+
+              grep " ${PACKAGE}$" \
+                "trivy_${VERSION}_checksums.txt" \
+                | sha256sum -c -
+
+              tar -xzf "${PACKAGE}" trivy
+              chmod +x trivy
+
+              ./trivy image \
+                --scanners vuln \
+                --severity HIGH,CRITICAL \
+                --exit-code 0 \
+                "$(IMAGE_NAME):$(Build.BuildId)"
+            displayName: 'Trivy Vulnerability Report'
+
+          - task: AzureCLI@2
+            displayName: 'Publish Frontend Image to ACR'
+            condition: |
+              and(
+                succeeded(),
+                eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+                ne(variables['Build.Reason'], 'PullRequest')
+              )
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+
+                ACR_LOGIN_SERVER="$(ACR_NAME).azurecr.io"
+                IMAGE_TAG="$(Build.BuildId)"
+                IMAGE="$(IMAGE_NAME)"
+
+                az acr login --name "$(ACR_NAME)"
+
+                docker tag \
+                  "${IMAGE}:${IMAGE_TAG}" \
+                  "${ACR_LOGIN_SERVER}/${IMAGE}:${IMAGE_TAG}"
+
+                docker push \
+                  "${ACR_LOGIN_SERVER}/${IMAGE}:${IMAGE_TAG}"
+
+                echo "Published:"
+                echo "${ACR_LOGIN_SERVER}/${IMAGE}:${IMAGE_TAG}"
+
