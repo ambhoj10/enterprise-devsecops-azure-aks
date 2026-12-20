@@ -1,5 +1,6 @@
 # ReleaseGuard - AKS Dev Application CD
 # Manual execution: validate (default) or deploy
+# Select an existing backend CI Build ID from ACR.
 trigger: none
 pr: none
 
@@ -12,12 +13,19 @@ parameters:
       - validate
       - deploy
 
+  - name: imageTag
+    displayName: Backend CI Build ID
+    type: string
+    default: '79'
+
 pool:
   vmImage: ubuntu-24.04
 
 variables:
   AKS_RG: 'rg-devsecops-dev-ci'
   AKS_NAME: 'aks-devsecops-dev-ci'
+  ACR_NAME: 'acrdevsecopsdevci'
+  IMAGE_REPOSITORY: 'releaseguard-backend'
 
 stages:
   - stage: Validate
@@ -51,6 +59,7 @@ stages:
               helm template releaseguard-api helm/releaseguard-backend \
                 --namespace releaseguard \
                 -f helm/releaseguard-backend/values-aks-dev.yaml \
+                --set-string image.tag="$IMAGE_TAG" \
                 > "$(Agent.TempDirectory)/backend-rendered.yaml"
 
               test -s "$(Agent.TempDirectory)/postgresql-rendered.yaml"
@@ -67,20 +76,37 @@ stages:
 
               echo 'Helm and encrypted manifest validation passed'
             displayName: 'Lint and Render Helm Charts'
+            env:
+              IMAGE_TAG: ${{ parameters.imageTag }}
 
           - task: AzureCLI@2
-            displayName: 'Validate Azure Access'
+            displayName: 'Validate Azure Access and ACR Image'
             inputs:
               azureSubscription: 'sc-azure-dev-wif'
               scriptType: bash
               scriptLocation: inlineScript
               inlineScript: |
                 set -euo pipefail
+
+                if [[ ! "$IMAGE_TAG" =~ ^[0-9]+$ ]]; then
+                  echo 'Image tag must be a numeric CI Build ID.'
+                  exit 1
+                fi
+
                 az aks show \
                   --resource-group "$(AKS_RG)" \
                   --name "$(AKS_NAME)" \
                   --query '{name:name,state:powerState.code}' \
                   -o table
+
+                az acr repository show-tags \
+                  --name "$(ACR_NAME)" \
+                  --repository "$(IMAGE_REPOSITORY)" \
+                  --output tsv | grep -Fx -- "$IMAGE_TAG" > /dev/null
+
+                echo "Verified ACR backend image tag: $IMAGE_TAG"
+            env:
+              IMAGE_TAG: ${{ parameters.imageTag }}
 
   - stage: Deploy
     displayName: 'Deploy AKS Application'
@@ -115,6 +141,12 @@ stages:
                     #!/usr/bin/env bash
                     set -euo pipefail
 
+                    IMAGE_TAG="$1"
+                    if [[ ! "$IMAGE_TAG" =~ ^[0-9]+$ ]]; then
+                      echo 'Invalid image tag; expected numeric CI Build ID.'
+                      exit 1
+                    fi
+
                     kubectl create namespace releaseguard \
                       --dry-run=client -o yaml | kubectl apply -f -
 
@@ -143,6 +175,7 @@ stages:
                     helm upgrade --install releaseguard-api ./releaseguard-backend \
                       --namespace releaseguard \
                       -f releaseguard-backend/values-aks-dev.yaml \
+                      --set-string image.tag="$IMAGE_TAG" \
                       --wait --timeout 10m
 
                     kubectl rollout status deployment/releaseguard-api-backend \
@@ -163,6 +196,11 @@ stages:
                     inlineScript: |
                       set -euo pipefail
 
+                      if [[ ! "$IMAGE_TAG" =~ ^[0-9]+$ ]]; then
+                        echo 'Invalid image tag; expected numeric CI Build ID.'
+                        exit 1
+                      fi
+
                       STATE=$(az aks show \
                         -g "$(AKS_RG)" \
                         -n "$(AKS_NAME)" \
@@ -177,7 +215,7 @@ stages:
                       az aks command invoke \
                         -g "$(AKS_RG)" \
                         -n "$(AKS_NAME)" \
-                        --command 'bash deploy.sh' \
+                        --command "bash deploy.sh '$IMAGE_TAG'" \
                         --file . \
                         -o json > "$(Agent.TempDirectory)/aks-app-result.json"
 
@@ -200,3 +238,5 @@ stages:
                           )
                       print('Application deployment command succeeded')
                       PY
+                  env:
+                    IMAGE_TAG: ${{ parameters.imageTag }}
