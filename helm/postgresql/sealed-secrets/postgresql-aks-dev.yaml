@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: releaseguard-postgresql-auth
+  namespace: releaseguard
+spec:
+  encryptedData:
+    password: AgCqbBe7wtf2mKDvY/+XoaWMltHe//QlcxLYF6yHBuOPNPR4V9Fr7XSPtm04BNhDBhIxR8afEKUSEJMPZL2DHh9s0XgLdbS21KWBoR2n2NyLUjVfohVwM0hJQ0ICDHwKrUWVuKAvS5os3k/YZ6xO47+sax+hkPVbnqYBybYp9ChFIEmn196UKGGVrfaohEOLNS1n0xMh/ht7VGAnhDrhwDG2oXxXQf1nS3NdNzgiL5TCCeW5xaisICNLIJ/y1VWnlk/0R9gmUPfbGjEE9SX13fEQKpUwz0uQkI+3mp+DfjKo+IB28KKpJ1asdPfrLpjqDuslwO0TDtKGXMNug8lKi0muutQGqnFS0lNeG3OIWlLfnDLbPdy/DPcMXumyPWcc8GTWOz1hg9bvxpz35FFiYNwaxB0qwgZvjnHDSEzjQpVMvH9EGKwmz8c2s8+BNMUozTHGZwwBQKH010eOVWX9BQN+zbztdNo6Lt8cALxN/tcQANzCpyqxAOXxgBc1+1rL+uwQiUYFZOALSN/FS0OH8ncyni+PnU5aDZ+z6rKBRSmFy6pSkuXcIfYh42lq9Xo7ToicSxjVJ7rtXM6fQrj9mtYzs760bDGC4yHIQcAIBe08P+i3GxhH2p9I5KkhHbXrWHCmdW2yn6Tpm46fIztOXjQ5V0CHVO867VqXrTWfONlIGWQq+6Mm4OnN4V7OoPFYnmD+6CnqBwy5L8uwsQ==
+  template:
+    metadata:
+      name: releaseguard-postgresql-auth
+      namespace: releaseguard
