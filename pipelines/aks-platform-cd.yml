@@ -1,0 +1,50 @@
+# ReleaseGuard - AKS Platform CD
+# Initial version: validation only. No deployment.
+
+trigger: none
+pr: none
+
+pool:
+  vmImage: ubuntu-24.04
+
+stages:
+  - stage: Validate
+    displayName: 'Validate AKS Platform CD'
+    jobs:
+      - job: ValidateAccess
+        displayName: 'Verify Azure WIF and AKS Access'
+        steps:
+          - checkout: self
+            clean: true
+
+          - task: AzureCLI@2
+            displayName: 'Validate AKS permissions'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              addSpnToEnvironment: true
+              inlineScript: |
+                set -euo pipefail
+
+                AKS_RG="rg-devsecops-dev-ci"
+                AKS_NAME="aks-devsecops-dev-ci"
+
+                echo "Validating Azure authentication"
+                az account show \
+                  --query "{name:name,state:state}" \
+                  -o table
+
+                echo "Checking AKS status"
+                az aks show \
+                  --resource-group "$AKS_RG" \
+                  --name "$AKS_NAME" \
+                  --query "{name:name,state:powerState.code}" \
+                  -o table
+
+                echo "Checking service principal role assignments"
+                az role assignment list \
+                  --assignee "$servicePrincipalId" \
+                  --all \
+                  --query "[].{role:roleDefinitionName,scope:scope}" \
+                  -o table
