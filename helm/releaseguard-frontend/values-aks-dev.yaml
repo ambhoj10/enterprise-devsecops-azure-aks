@@ -1,0 +1,12 @@
+# ReleaseGuard Frontend — AKS Dev
+
+replicaCount: 1
+
+image:
+  repository: acrdevsecopsdevci.azurecr.io/releaseguard-frontend
+  tag: "89"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080

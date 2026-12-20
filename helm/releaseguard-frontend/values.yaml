@@ -1,0 +1,28 @@
+replicaCount: 1
+
+image:
+  repository: releaseguard-frontend
+  tag: "latest"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+probes:
+  readiness:
+    path: /nginx-health
+    initialDelaySeconds: 3
+    periodSeconds: 10
+  liveness:
+    path: /nginx-health
+    initialDelaySeconds: 10
+    periodSeconds: 20
