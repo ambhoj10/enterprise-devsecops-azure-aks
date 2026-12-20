@@ -41,7 +41,7 @@ stages:
               set -euo pipefail
 
               helm repo add sealed-secrets \
-                https://bitnami-labs.github.io/sealed-secrets \
+                https://bitnami.github.io/sealed-secrets \
                 --force-update
 
               helm pull sealed-secrets/sealed-secrets \
@@ -112,7 +112,7 @@ stages:
                     mkdir -p "$(Agent.TempDirectory)/sealed-package"
 
                     helm repo add sealed-secrets \
-                      https://bitnami-labs.github.io/sealed-secrets \
+                      https://bitnami.github.io/sealed-secrets \
                       --force-update
 
                     helm pull sealed-secrets/sealed-secrets \
