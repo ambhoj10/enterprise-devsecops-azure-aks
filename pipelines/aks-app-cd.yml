@@ -1,0 +1,202 @@
+# ReleaseGuard - AKS Dev Application CD
+# Manual execution: validate (default) or deploy
+trigger: none
+pr: none
+
+parameters:
+  - name: action
+    displayName: Pipeline action
+    type: string
+    default: validate
+    values:
+      - validate
+      - deploy
+
+pool:
+  vmImage: ubuntu-24.04
+
+variables:
+  AKS_RG: 'rg-devsecops-dev-ci'
+  AKS_NAME: 'aks-devsecops-dev-ci'
+
+stages:
+  - stage: Validate
+    displayName: 'Validate AKS Application'
+    condition: |
+      and(
+        succeeded(),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - job: ValidateCharts
+        steps:
+          - checkout: self
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+
+              helm lint helm/postgresql \
+                -f helm/postgresql/values-aks-dev.yaml
+
+              helm lint helm/releaseguard-backend \
+                -f helm/releaseguard-backend/values-aks-dev.yaml
+
+              helm template releaseguard helm/postgresql \
+                --namespace releaseguard \
+                -f helm/postgresql/values-aks-dev.yaml \
+                > "$(Agent.TempDirectory)/postgresql-rendered.yaml"
+
+              helm template releaseguard-api helm/releaseguard-backend \
+                --namespace releaseguard \
+                -f helm/releaseguard-backend/values-aks-dev.yaml \
+                > "$(Agent.TempDirectory)/backend-rendered.yaml"
+
+              test -s "$(Agent.TempDirectory)/postgresql-rendered.yaml"
+              test -s "$(Agent.TempDirectory)/backend-rendered.yaml"
+
+              grep -q 'kind: SealedSecret' \
+                helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml
+              grep -q 'name: releaseguard-postgresql-auth' \
+                helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml
+              grep -q 'namespace: releaseguard' \
+                helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml
+              grep -q 'password:' \
+                helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml
+
+              echo 'Helm and encrypted manifest validation passed'
+            displayName: 'Lint and Render Helm Charts'
+
+          - task: AzureCLI@2
+            displayName: 'Validate Azure Access'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              inlineScript: |
+                set -euo pipefail
+                az aks show \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --query '{name:name,state:powerState.code}' \
+                  -o table
+
+  - stage: Deploy
+    displayName: 'Deploy AKS Application'
+    dependsOn: Validate
+    condition: |
+      and(
+        succeeded(),
+        eq('${{ parameters.action }}', 'deploy'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - deployment: DeployReleaseGuard
+        displayName: 'Deploy PostgreSQL and Backend'
+        environment: aks-dev-app
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+
+                - bash: |
+                    set -euo pipefail
+                    PACKAGE_DIR="$(Agent.TempDirectory)/aks-app-package"
+                    mkdir -p "$PACKAGE_DIR"
+
+                    cp -R helm/postgresql "$PACKAGE_DIR/postgresql"
+                    cp -R helm/releaseguard-backend "$PACKAGE_DIR/releaseguard-backend"
+
+                    cat > "$PACKAGE_DIR/deploy.sh" <<'SCRIPT'
+                    #!/usr/bin/env bash
+                    set -euo pipefail
+
+                    kubectl create namespace releaseguard \
+                      --dry-run=client -o yaml | kubectl apply -f -
+
+                    kubectl apply \
+                      -f postgresql/sealed-secrets/postgresql-aks-dev.yaml
+
+                    # The Sealed Secrets controller reconciles the encrypted secret.
+                    for attempt in $(seq 1 30); do
+                      if kubectl get secret releaseguard-postgresql-auth \
+                          -n releaseguard >/dev/null 2>&1; then
+                        break
+                      fi
+                      sleep 5
+                    done
+                    kubectl get secret releaseguard-postgresql-auth \
+                      -n releaseguard >/dev/null
+
+                    helm upgrade --install releaseguard ./postgresql \
+                      --namespace releaseguard \
+                      -f postgresql/values-aks-dev.yaml \
+                      --wait --timeout 10m
+
+                    kubectl rollout status statefulset/releaseguard-postgresql \
+                      -n releaseguard --timeout=300s
+
+                    helm upgrade --install releaseguard-api ./releaseguard-backend \
+                      --namespace releaseguard \
+                      -f releaseguard-backend/values-aks-dev.yaml \
+                      --wait --timeout 10m
+
+                    kubectl rollout status deployment/releaseguard-api-backend \
+                      -n releaseguard --timeout=300s
+
+                    kubectl get pods,svc,pvc -n releaseguard
+                    SCRIPT
+
+                    chmod 700 "$PACKAGE_DIR/deploy.sh"
+                  displayName: 'Package Application Helm Charts'
+
+                - task: AzureCLI@2
+                  displayName: 'Deploy Application via AKS Run Command'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != 'Running' ]; then
+                        echo "AKS must be Running; current state: $STATE"
+                        exit 1
+                      fi
+
+                      cd "$(Agent.TempDirectory)/aks-app-package"
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command 'bash deploy.sh' \
+                        --file . \
+                        -o json > "$(Agent.TempDirectory)/aks-app-result.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      result_path = os.path.join(
+                          os.environ['AGENT_TEMPDIRECTORY'],
+                          'aks-app-result.json',
+                      )
+                      with open(result_path, encoding='utf-8') as handle:
+                          result = json.load(handle)
+
+                      print(result.get('logs', ''))
+                      if result.get('exitCode') != 0:
+                          raise SystemExit(
+                              'AKS deployment failed with exit code: '
+                              f"{result.get('exitCode')}"
+                          )
+                      print('Application deployment command succeeded')
+                      PY
