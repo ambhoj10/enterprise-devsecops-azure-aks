@@ -10,6 +10,10 @@ variable "resource_group_name" {
   type        = string
   default     = "rg-devsecops-dev-ci"
 }
+variable "aks_platform_cd_principal_object_id" {
+  description = "Microsoft Entra object ID of the Azure DevOps AKS platform CD service principal"
+  type        = string
+}
 
 variable "tags" {
   description = "Common Dev resource tags"
