@@ -1,50 +1,174 @@
+
 # ReleaseGuard - AKS Platform CD
-# Initial version: validation only. No deployment.
+# Manual execution: validate (default) or deploy
 
 trigger: none
 pr: none
 
+parameters:
+  - name: action
+    displayName: Pipeline action
+    type: string
+    default: validate
+    values:
+      - validate
+      - deploy
+
 pool:
   vmImage: ubuntu-24.04
 
+variables:
+  AKS_RG: 'rg-devsecops-dev-ci'
+  AKS_NAME: 'aks-devsecops-dev-ci'
+  CHART_VERSION: '2.22.0'
+
 stages:
   - stage: Validate
-    displayName: 'Validate AKS Platform CD'
+    displayName: 'Validate AKS Platform'
+    condition: |
+      and(
+        succeeded(),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
     jobs:
-      - job: ValidateAccess
-        displayName: 'Verify Azure WIF and AKS Access'
+      - job: ValidatePlatform
         steps:
           - checkout: self
             clean: true
 
+          - bash: |
+              set -euo pipefail
+
+              helm repo add sealed-secrets \
+                https://bitnami-labs.github.io/sealed-secrets \
+                --force-update
+
+              helm pull sealed-secrets/sealed-secrets \
+                --version "$(CHART_VERSION)" \
+                --untar \
+                --untardir "$(Agent.TempDirectory)"
+
+              helm lint \
+                "$(Agent.TempDirectory)/sealed-secrets" \
+                -f helm/sealed-secrets/values-aks-dev.yaml
+
+              helm template sealed-secrets \
+                "$(Agent.TempDirectory)/sealed-secrets" \
+                --namespace kube-system \
+                --include-crds \
+                -f helm/sealed-secrets/values-aks-dev.yaml \
+                > "$(Agent.TempDirectory)/sealed-rendered.yaml"
+
+              grep -q 'kind: CustomResourceDefinition' \
+                "$(Agent.TempDirectory)/sealed-rendered.yaml"
+
+              echo "Helm validation passed"
+            displayName: 'Validate Helm Chart'
+
           - task: AzureCLI@2
-            displayName: 'Validate AKS permissions'
+            displayName: 'Validate AKS Access'
             inputs:
               azureSubscription: 'sc-azure-dev-wif'
               scriptType: bash
               scriptLocation: inlineScript
-              addSpnToEnvironment: true
               inlineScript: |
                 set -euo pipefail
 
-                AKS_RG="rg-devsecops-dev-ci"
-                AKS_NAME="aks-devsecops-dev-ci"
-
-                echo "Validating Azure authentication"
                 az account show \
                   --query "{name:name,state:state}" \
                   -o table
 
-                echo "Checking AKS status"
                 az aks show \
-                  --resource-group "$AKS_RG" \
-                  --name "$AKS_NAME" \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
                   --query "{name:name,state:powerState.code}" \
                   -o table
 
-                echo "Checking service principal role assignments"
-                az role assignment list \
-                  --assignee "$servicePrincipalId" \
-                  --all \
-                  --query "[].{role:roleDefinitionName,scope:scope}" \
-                  -o table
+  - stage: Deploy
+    displayName: 'Deploy AKS Platform'
+    dependsOn: Validate
+    condition: |
+      and(
+        succeeded(),
+        eq('${{ parameters.action }}', 'deploy'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - deployment: DeploySealedSecrets
+        displayName: 'Install Sealed Secrets Controller'
+        environment: aks-dev-platform
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+
+                - bash: |
+                    set -euo pipefail
+
+                    mkdir -p "$(Agent.TempDirectory)/sealed-package"
+
+                    helm repo add sealed-secrets \
+                      https://bitnami-labs.github.io/sealed-secrets \
+                      --force-update
+
+                    helm pull sealed-secrets/sealed-secrets \
+                      --version "$(CHART_VERSION)" \
+                      --destination "$(Agent.TempDirectory)/sealed-package"
+
+                    cp helm/sealed-secrets/values-aks-dev.yaml \
+                      "$(Agent.TempDirectory)/sealed-package/values-aks-dev.yaml"
+                  displayName: 'Package Pinned Helm Chart'
+
+                - task: AzureCLI@2
+                  displayName: 'Deploy Controller via AKS Run Command'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != "Running" ]; then
+                        echo "AKS must be running. Current: $STATE"
+                        exit 1
+                      fi
+
+                      cd "$(Agent.TempDirectory)/sealed-package"
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "helm upgrade --install sealed-secrets sealed-secrets-$(CHART_VERSION).tgz --namespace kube-system -f values-aks-dev.yaml --wait --timeout 5m && kubectl rollout status deployment/sealed-secrets-controller -n kube-system --timeout=180s" \
+                        --file . \
+                        -o json > "$(Agent.TempDirectory)/aks-result.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "aks-result.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit(
+                              f"AKS command failed: {result}"
+                          )
+
+                      print("Controller deployment verified")
+                      PY
