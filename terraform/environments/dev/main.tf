@@ -48,6 +48,7 @@ module "keyvault" {
 
   tags = var.tags
 }
+
 # Azure Kubernetes Service - Development
 module "aks" {
   source = "../../modules/aks"
@@ -74,6 +75,9 @@ module "aks" {
 
   # Dedicated AKS control-plane managed identity
   aks_identity_id = azurerm_user_assigned_identity.aks_control_plane.id
+
+  # Enable Azure Key Vault Secrets Store CSI Driver
+  enable_key_vault_csi = true
 
   # Ensure subnet permissions exist before AKS creation
   depends_on = [

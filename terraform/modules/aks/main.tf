@@ -1,3 +1,4 @@
+
 resource "azurerm_kubernetes_cluster" "this" {
   name                = var.name
   location            = var.location
@@ -10,6 +11,7 @@ resource "azurerm_kubernetes_cluster" "this" {
 
   # Enable Azure Policy for Kubernetes governance
   azure_policy_enabled = true
+
   # Secure authentication and workload identity
   role_based_access_control_enabled = true
   local_account_disabled            = true
@@ -36,11 +38,11 @@ resource "azurerm_kubernetes_cluster" "this" {
     auto_scaling_enabled        = false
     vnet_subnet_id              = var.aks_subnet_id
     temporary_name_for_rotation = "systemtemp"
-    os_disk_size_gb        = 64
-    node_public_ip_enabled = false
+    os_disk_size_gb             = 64
+    node_public_ip_enabled      = false
 
-    # Match the existing Azure AKS node pool upgrade settings.
-    # Prevent unintended node pool changes during unrelated applies.
+    # Match existing AKS node pool upgrade settings.
+    # Prevent unintended node pool changes.
     upgrade_settings {
       max_surge                     = "10%"
       drain_timeout_in_minutes      = 0
@@ -48,7 +50,6 @@ resource "azurerm_kubernetes_cluster" "this" {
     }
 
     tags = var.tags
-
   }
 
   network_profile {
@@ -69,9 +70,22 @@ resource "azurerm_kubernetes_cluster" "this" {
     type         = "UserAssigned"
     identity_ids = [var.aks_identity_id]
   }
+
   # Use manually managed AKS node pools
   node_provisioning_profile {
     mode = "Manual"
+  }
+
+  # Azure Key Vault Secrets Store CSI Driver.
+  # Optional for reusable AKS module.
+  # Enables automatic rotation of synchronized secrets.
+  dynamic "key_vault_secrets_provider" {
+    for_each = var.enable_key_vault_csi ? [1] : []
+
+    content {
+      secret_rotation_enabled  = true
+      secret_rotation_interval = "2m"
+    }
   }
 
   tags = var.tags
