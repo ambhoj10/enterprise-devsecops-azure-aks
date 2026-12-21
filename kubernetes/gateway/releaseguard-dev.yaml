@@ -13,6 +13,9 @@ spec:
       allowedRoutes:
         namespaces:
           from: Same
+  infrastructure:
+    annotations:
+      service.beta.kubernetes.io/azure-load-balancer-internal: "true"
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
