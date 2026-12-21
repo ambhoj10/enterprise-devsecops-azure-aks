@@ -10,6 +10,9 @@ resource "azurerm_public_ip" "releaseguard_ingress" {
   allocation_method = "Static"
   sku               = "Standard"
 
+  # Free Azure-provided DNS hostname.
+  domain_name_label = "releaseguard-devsecops"
+
   tags = var.tags
 }
 
