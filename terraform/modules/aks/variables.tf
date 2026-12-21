@@ -66,3 +66,8 @@ variable "aks_identity_id" {
   description = "Resource ID of the AKS control-plane user-assigned managed identity"
   type        = string
 }
+variable "enable_key_vault_csi" {
+  description = "Enable Azure Key Vault Secrets Store CSI Driver"
+  type        = bool
+  default     = false
+}
