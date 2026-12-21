@@ -85,6 +85,44 @@ stages:
                   --query "{name:name,state:powerState.code}" \
                   -o table
 
+          - task: AzureCLI@2
+            displayName: 'Validate Gateway API Manifest'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              workingDirectory: '$(Build.SourcesDirectory)'
+              inlineScript: |
+                set -euo pipefail
+
+                az aks command invoke \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --command "kubectl apply --dry-run=server -f releaseguard-dev.yaml" \
+                  --file kubernetes/gateway/releaseguard-dev.yaml \
+                  -o json > "$(Agent.TempDirectory)/gateway-validation.json"
+
+                python3 - <<'PY'
+                import json
+                import os
+
+                path = os.path.join(
+                    os.environ["AGENT_TEMPDIRECTORY"],
+                    "gateway-validation.json"
+                )
+
+                with open(path, encoding="utf-8") as f:
+                    result = json.load(f)
+
+                print(result.get("logs", ""))
+
+                if result.get("exitCode") != 0:
+                    raise SystemExit("Gateway API validation failed")
+
+                print("Gateway API manifest validation passed")
+                PY
+
+
   - stage: Deploy
     displayName: 'Deploy AKS Platform'
     dependsOn: Validate
