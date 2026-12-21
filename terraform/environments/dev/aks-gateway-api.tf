@@ -1,7 +1,6 @@
 
 # AKS-managed Gateway API for ReleaseGuard Dev.
-# Enables the managed Gateway API installation and
-# the application routing Istio GatewayClass.
+# Enables Gateway API and Application Routing operator.
 #
 # Existing AKS lifecycle remains managed by AzureRM.
 
@@ -17,6 +16,8 @@ resource "azapi_update_resource" "aks_gateway_api" {
         }
 
         webAppRouting = {
+          enabled = true
+
           gatewayAPIImplementations = {
             appRoutingIstio = {
               mode = "Enabled"
