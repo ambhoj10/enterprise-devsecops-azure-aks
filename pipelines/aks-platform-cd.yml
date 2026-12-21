@@ -210,3 +210,50 @@ stages:
 
                       print("Controller deployment verified")
                       PY
+
+                - task: AzureCLI@2
+                  displayName: 'Deploy ReleaseGuard Gateway API'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    workingDirectory: '$(Build.SourcesDirectory)'
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != "Running" ]; then
+                        echo "AKS must be running. Current: $STATE"
+                        exit 1
+                      fi
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "kubectl apply -f releaseguard-dev.yaml && kubectl get gateway releaseguard-gateway -n releaseguard && kubectl get httproute releaseguard-route -n releaseguard" \
+                        --file kubernetes/gateway/releaseguard-dev.yaml \
+                        -o json > "$(Agent.TempDirectory)/gateway-deploy.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "gateway-deploy.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit("Gateway API deployment failed")
+
+                      print("Gateway API manifests applied successfully")
+                      PY
