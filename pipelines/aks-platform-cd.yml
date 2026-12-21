@@ -37,6 +37,7 @@ stages:
           - checkout: self
             clean: true
 
+          # Validate the pinned Sealed Secrets Helm chart.
           - bash: |
               set -euo pipefail
 
@@ -66,6 +67,7 @@ stages:
               echo "Helm validation passed"
             displayName: 'Validate Helm Chart'
 
+          # Verify access to the existing AKS cluster.
           - task: AzureCLI@2
             displayName: 'Validate AKS Access'
             inputs:
@@ -85,6 +87,7 @@ stages:
                   --query "{name:name,state:powerState.code}" \
                   -o table
 
+          # Validate the existing private Gateway API manifest.
           - task: AzureCLI@2
             displayName: 'Validate Gateway API Manifest'
             inputs:
@@ -122,6 +125,45 @@ stages:
                 print("Gateway API manifest validation passed")
                 PY
 
+          # Validate the Gateway TLS Workload Identity ServiceAccount.
+          - task: AzureCLI@2
+            displayName: 'Validate Gateway TLS ServiceAccount'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              workingDirectory: '$(Build.SourcesDirectory)'
+              inlineScript: |
+                set -euo pipefail
+
+                az aks command invoke \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --command "kubectl apply --dry-run=server -f releaseguard-tls-serviceaccount.yaml" \
+                  --file kubernetes/gateway/releaseguard-tls-serviceaccount.yaml \
+                  -o json > "$(Agent.TempDirectory)/tls-sa-validation.json"
+
+                python3 - <<'PY'
+                import json
+                import os
+
+                path = os.path.join(
+                    os.environ["AGENT_TEMPDIRECTORY"],
+                    "tls-sa-validation.json"
+                )
+
+                with open(path, encoding="utf-8") as f:
+                    result = json.load(f)
+
+                print(result.get("logs", ""))
+
+                if result.get("exitCode") != 0:
+                    raise SystemExit(
+                        "Gateway TLS ServiceAccount validation failed"
+                    )
+
+                print("Gateway TLS ServiceAccount validation passed")
+                PY
 
   - stage: Deploy
     displayName: 'Deploy AKS Platform'
@@ -135,7 +177,7 @@ stages:
       )
     jobs:
       - deployment: DeploySealedSecrets
-        displayName: 'Install Sealed Secrets Controller'
+        displayName: 'Deploy AKS Platform Components'
         environment: aks-dev-platform
         strategy:
           runOnce:
@@ -144,6 +186,7 @@ stages:
                 - checkout: self
                   clean: true
 
+                # Package the pinned Sealed Secrets chart.
                 - bash: |
                     set -euo pipefail
 
@@ -161,6 +204,7 @@ stages:
                       "$(Agent.TempDirectory)/sealed-package/values-aks-dev.yaml"
                   displayName: 'Package Pinned Helm Chart'
 
+                # Deploy the existing Sealed Secrets controller.
                 - task: AzureCLI@2
                   displayName: 'Deploy Controller via AKS Run Command'
                   inputs:
@@ -211,6 +255,7 @@ stages:
                       print("Controller deployment verified")
                       PY
 
+                # Preserve and deploy the existing private Gateway.
                 - task: AzureCLI@2
                   displayName: 'Deploy ReleaseGuard Gateway API'
                   inputs:
@@ -253,7 +298,59 @@ stages:
                       print(result.get("logs", ""))
 
                       if result.get("exitCode") != 0:
-                          raise SystemExit("Gateway API deployment failed")
+                          raise SystemExit(
+                              "Gateway API deployment failed"
+                          )
 
                       print("Gateway API manifests applied successfully")
+                      PY
+
+                # Deploy the Gateway TLS ServiceAccount.
+                - task: AzureCLI@2
+                  displayName: 'Deploy Gateway TLS ServiceAccount'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    workingDirectory: '$(Build.SourcesDirectory)'
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != "Running" ]; then
+                        echo "AKS must be running. Current: $STATE"
+                        exit 1
+                      fi
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "kubectl apply -f releaseguard-tls-serviceaccount.yaml && kubectl get serviceaccount releaseguard-gateway-tls -n releaseguard" \
+                        --file kubernetes/gateway/releaseguard-tls-serviceaccount.yaml \
+                        -o json > "$(Agent.TempDirectory)/tls-sa-deploy.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "tls-sa-deploy.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit(
+                              "Gateway TLS ServiceAccount deployment failed"
+                          )
+
+                      print("Gateway TLS ServiceAccount deployed")
                       PY
