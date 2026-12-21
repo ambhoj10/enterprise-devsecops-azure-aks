@@ -88,5 +88,13 @@ resource "azurerm_kubernetes_cluster" "this" {
     }
   }
 
+  # Gateway API and Application Routing are managed by AzAPI.
+  # Prevent AzureRM from reverting these settings during AKS updates.
+  lifecycle {
+    ignore_changes = [
+      web_app_routing
+    ]
+  }
+
   tags = var.tags
 }
