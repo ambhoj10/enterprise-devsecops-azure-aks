@@ -19,6 +19,12 @@ variable "tenant_id" {
   type        = string
 }
 
+variable "allowed_ip_ranges" {
+  description = "Public IP ranges allowed to access Azure Key Vault"
+  type        = list(string)
+  default     = []
+}
+
 variable "tags" {
   description = "Common Azure tags"
   type        = map(string)
