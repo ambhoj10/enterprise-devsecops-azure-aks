@@ -1,7 +1,8 @@
 
 # AKS lifecycle remains managed by AzureRM.
 # AzAPI manages Gateway API and Application Routing configuration.
-# Disable default NGINX while keeping Istio Gateway API enabled.
+# Enable AKS managed default domain for HTTPS.
+# Keep NGINX disabled and Istio Gateway API enabled.
 
 resource "azapi_update_resource" "aks_gateway_api" {
   type        = "Microsoft.ContainerService/managedClusters@2026-03-01"
@@ -16,6 +17,10 @@ resource "azapi_update_resource" "aks_gateway_api" {
 
         webAppRouting = {
           enabled = true
+
+          defaultDomain = {
+            enabled = true
+          }
 
           nginx = {
             defaultIngressControllerType = "None"
@@ -35,6 +40,9 @@ resource "azapi_update_resource" "aks_gateway_api" {
     "properties.ingressProfile"
   ]
 
-  depends_on = [module.aks]
+  depends_on = [
+    module.aks,
+    azurerm_resource_provider_feature_registration.aks_default_domain
+  ]
 }
 
