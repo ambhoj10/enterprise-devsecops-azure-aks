@@ -1,8 +1,7 @@
 
-# AKS-managed Gateway API for ReleaseGuard Dev.
-# Enables Gateway API and Application Routing operator.
-#
-# Existing AKS lifecycle remains managed by AzureRM.
+# AKS lifecycle remains managed by AzureRM.
+# AzAPI manages Gateway API and Application Routing configuration.
+# Disable default NGINX while keeping Istio Gateway API enabled.
 
 resource "azapi_update_resource" "aks_gateway_api" {
   type        = "Microsoft.ContainerService/managedClusters@2026-03-01"
@@ -17,6 +16,10 @@ resource "azapi_update_resource" "aks_gateway_api" {
 
         webAppRouting = {
           enabled = true
+
+          nginx = {
+            defaultIngressControllerType = "None"
+          }
 
           gatewayAPIImplementations = {
             appRoutingIstio = {
