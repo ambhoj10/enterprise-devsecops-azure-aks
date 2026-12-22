@@ -23,7 +23,8 @@ module "networking" {
   aks_subnet_cidr = "10.10.1.0/24"
 
   aks_nsg_name = "nsg-aks-dev-ci"
-  tags         = var.tags
+
+  tags = var.tags
 }
 
 # Azure Container Registry
@@ -45,6 +46,11 @@ module "keyvault" {
   resource_group_name = azurerm_resource_group.dev.name
   location            = azurerm_resource_group.dev.location
   tenant_id           = data.azurerm_client_config.current.tenant_id
+
+  # Temporary local administrative access
+  allowed_ip_ranges = [
+    "223.185.135.111/32"
+  ]
 
   tags = var.tags
 }
@@ -86,3 +92,4 @@ module "aks" {
 
   tags = var.tags
 }
+
