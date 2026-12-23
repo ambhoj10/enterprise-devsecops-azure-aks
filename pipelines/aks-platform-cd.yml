@@ -203,6 +203,44 @@ stages:
 
                 print("Managed TLS certificate validation passed")
                 PY
+          # Validate public HTTPS Gateway and HTTPRoute.
+          - task: AzureCLI@2
+            displayName: 'Validate Public HTTPS Gateway'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              workingDirectory: '$(Build.SourcesDirectory)'
+              inlineScript: |
+                set -euo pipefail
+
+                az aks command invoke \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --command "kubectl apply --dry-run=server -f releaseguard-public-dev.yaml -f releaseguard-public-route-dev.yaml" \
+                  --file kubernetes/gateway/releaseguard-public-dev.yaml \
+                  --file kubernetes/gateway/releaseguard-public-route-dev.yaml \
+                  -o json > "$(Agent.TempDirectory)/public-gateway-validation.json"
+
+                python3 - <<'PY'
+                import json
+                import os
+
+                path = os.path.join(
+                    os.environ["AGENT_TEMPDIRECTORY"],
+                    "public-gateway-validation.json"
+                )
+
+                with open(path, encoding="utf-8") as f:
+                    result = json.load(f)
+
+                print(result.get("logs", ""))
+
+                if result.get("exitCode") != 0:
+                    raise SystemExit("Public HTTPS Gateway validation failed")
+
+                print("Public HTTPS Gateway validation passed")
+                PY
 
   - stage: Deploy
     displayName: 'Deploy AKS Platform'
@@ -441,4 +479,56 @@ stages:
                           )
 
                       print("Managed TLS certificate resource deployed")
+                      PY
+
+                # Deploy public HTTPS Gateway and HTTPRoute.
+                # Preserve the existing private Gateway.
+                - task: AzureCLI@2
+                  displayName: 'Deploy Public HTTPS Gateway'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    workingDirectory: '$(Build.SourcesDirectory)'
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != "Running" ]; then
+                        echo "AKS must be running. Current: $STATE"
+                        exit 1
+                      fi
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "kubectl apply -f releaseguard-public-dev.yaml -f releaseguard-public-route-dev.yaml && kubectl get gateway releaseguard-public-gateway -n releaseguard && kubectl get httproute releaseguard-public-route -n releaseguard" \
+                        --file kubernetes/gateway/releaseguard-public-dev.yaml \
+                        --file kubernetes/gateway/releaseguard-public-route-dev.yaml \
+                        -o json > "$(Agent.TempDirectory)/public-gateway-deploy.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "public-gateway-deploy.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit(
+                              "Public HTTPS Gateway deployment failed"
+                          )
+
+                      print("Public HTTPS Gateway resources applied")
                       PY
