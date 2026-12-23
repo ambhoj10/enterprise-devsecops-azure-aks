@@ -131,7 +131,9 @@ stages:
                 export ARM_SUBSCRIPTION_ID="$(az account show --query id -o tsv)"
 
                 # AKS authorized API ranges
-                export TF_VAR_aks_authorized_ip_ranges="$(printf '["%s"]' "$AKS_AUTHORIZED_IP_RANGES")"
+                # Variable group already contains a JSON list.
+                # Pass directly without additional formatting.
+                export TF_VAR_aks_authorized_ip_ranges="$AKS_AUTHORIZED_IP_RANGES"
 
                 # AKS Platform CD service principal identity
                 export TF_VAR_aks_platform_cd_principal_object_id="$AKS_PLATFORM_CD_PRINCIPAL_OBJECT_ID"
