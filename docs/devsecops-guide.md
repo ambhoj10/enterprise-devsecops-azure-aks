@@ -1,15 +1,46 @@
 # DevSecOps Guide
 ## End-to-End Enterprise Implementation
 
-**Version:** 0.4 | **Status:** Phases 1–3 validated; Phase 4 Dev infrastructure and AKS deployment/connectivity verified; application delivery pending
+**Version:** 0.5 | **Current focus (23 December 2026):** Lead DevSecOps Engineer hands-on readiness; Dev infrastructure, CI and AKS application delivery implemented; monitoring explicitly paused; security gates, recovery exercises and hardening remain to be verified.
 
 ## How to use this guide
 
-Each phase explains what we built, why we chose it, how to reproduce it, how to validate it, and how to explain it in an interview. Keep implementation steps practical and architecture explanations short. Treat planned features as planned, not as achievements. Use the code blocks as a hands-on reference and the interview sections for revision.
+This is the **implementation and operations reference**: describe objectives, exact repository paths, commands, validation evidence, risks and next checkpoints. Keep interview questions and scripted answers in `docs/devsecops-interview-guide.md`, not in new implementation steps. The older phase narratives below are historical snapshots; where they say a milestone was pending, use the current-status section and committed pipelines as the latest record. Never present planned work as accomplished.
+
+
+## Current project baseline and Lead DevSecOps direction (23 December 2026)
+
+**Purpose:** Use this personal Dev lab to demonstrate authentic end-to-end design, delivery, security governance, incident handling and technical leadership for Lead DevSecOps Engineer interviews. Prioritize tested behaviors and captured evidence over installing additional services. This is not a claim of enterprise production ownership.
+
+**Repository and verified configuration:** `ambhoj10/enterprise-devsecops-azure-aks`; `terraform/environments/dev`, `terraform/modules/aks`, `pipelines/terraform.yml`, `pipelines/releaseguard-backend-ci.yml`, `pipelines/releaseguard-frontend-ci.yml`, `pipelines/aks-app-cd.yml`, `pipelines/aks-frontend-cd.yml`, and `pipelines/aks-platform-cd.yml`.
+
+- **Provisioning:** reusable Terraform modules; Dev resources in `rg-devsecops-dev-ci`; state in Azure Storage; manually invoked Azure DevOps Terraform pipeline with saved-plan artifact and `terraform-dev-apply` approval. Service connection `sc-azure-dev-wif` uses Workload Identity Federation. `vg-terraform-dev-common` supplies `AKS_AUTHORIZED_IP_RANGES` and `AKS_PLATFORM_CD_PRINCIPAL_OBJECT_ID`; **do not mistake the separate Key Vault firewall IP in Dev `main.tf` for AKS API access**.
+- **Platform:** `aks-devsecops-dev-ci` in `centralindia`, restricted public AKS API, Azure CNI Overlay + Cilium, Entra/Azure RBAC, workload identity, ACR, Key Vault for existing gateway TLS, and Sealed Secrets for PostgreSQL application credentials. The public ingress design is Internet → Azure Standard Load Balancer with reserved public IP → Azure-managed Istio Gateway → Gateway API HTTPRoute (`/` frontend, `/api` backend) → ClusterIP Services and Pods. Do not add an internal load balancer to this public path.
+- **Applications:** Python FastAPI backend; Node.js/Vite frontend (built assets served as static web content); PostgreSQL StatefulSet with persistent storage. Backend and frontend CI pipelines build versioned container images; separate application CD pipelines validate and deploy from ACR using Helm and AKS Run Command. Do not describe a Node.js backend.
+- **Recent live evidence supplied by operator:** single AKS node Ready on Kubernetes v1.36.6; CPU 432m (11%) and memory 2261Mi (19%) at inspection; ReleaseGuard backend, frontend, PostgreSQL, ingress gateway and Sealed Secrets controller Pods Running. Preserve exact dated evidence and re-check at the time of any demonstration.
+- **Monitoring decision:** Azure Monitor/Container Insights were deployed, investigated and **removed through Terraform PR #59 and an approved apply**. Subsequent live checks returned `omsagent.enabled=false`, no DCR/DCRA or Log Analytics Workspace rows, and no `ama-logs` Pods. Self-hosted Prometheus/Grafana/Alertmanager is an option **on hold**, not installed. Do not create monitoring resources while this hold applies.
+- **Security gate reality:** the backend and frontend pipelines run quality/build steps and Trivy scans. The currently committed image scans use `--severity HIGH,CRITICAL --exit-code 0`, so vulnerabilities are **reported, not blocking**. Do not claim implemented SAST, SCA, secret scanning, SBOM enforcement, signed images, or remediation automation without evidence.
+
+### Lead DevSecOps hands-on delivery plan
+
+| Sequence | Practical work | Done means / proof to capture |
+|---|---|---|
+| 1 | Audit existing backend/frontend CI, IaC pipeline and application CD end to end | Per-stage inventory: trigger, identity, trust boundary, scan mode, artifact/image ID, approval, deployment and rollback gap; commit references and run IDs |
+| 2 | Improve CI/CD security gates incrementally | Demonstrate allowed and intentionally blocked test builds for SAST/SCA/secret/container checks; clear thresholds, justified exceptions and remediation evidence; avoid claiming a tool is present before its integration |
+| 3 | Exercise release and rollback | PR → CI → ACR immutable build tag → approval → Helm rollout → smoke test → deliberately failing deployment → verified rollback; capture release history and timestamps |
+| 4 | Diagnose controlled AKS failures | Reproduce and recover from ImagePullBackOff, CrashLoopBackOff, readiness failure, storage issue or gateway routing failure in Dev; record symptoms, commands, root cause and recovery without disrupting unrelated workloads |
+| 5 | Demonstrate lead/platform ownership | Review least-privilege RBAC, WIF and approval boundaries; design reusable pipeline conventions, change governance, security exception process, cost controls and operational runbooks |
+| 6 | Final comprehensive security hardening and end-to-end validation | Validate security controls and remaining risks; assess Prod architecture as a design unless actually deployed; monitoring remains paused until explicitly resumed |
+
+### Working conventions and evidence format
+
+Use **one change at a time** in a feature branch → PR → merge to remote `main` → `git switch main && git pull --ff-only origin main` before the next task. Use `vi` for local editing. No manual Azure infrastructure changes or local `terraform apply`; use the existing approved Azure DevOps Terraform pipeline, preserving its variable-group inputs and reviewing its plan before approval. Application and platform deployments follow their existing Azure DevOps CD pipelines. Preserve the existing architecture instead of adding complexity without a demonstrated need.
+
+For each exercise, record: **scenario / business impact → baseline → implementation or fault injection → pipeline or command evidence → observed outcome → remediation / rollback → preventive control → known limitation**. Store only sanitized evidence: no tokens, credentials, kubeconfig, private keys, full connection strings or sensitive Terraform plan artifacts in Git. Make interview-specific explanation and Q&A updates only in the companion Interview Guide.
 
 ## 1. Purpose and architecture
 
-Build a reproducible Azure DevSecOps platform using GitHub, Azure DevOps YAML pipelines, Terraform, AKS, ACR, Key Vault, Docker, Helm, SonarQube, Trivy, Prometheus, Grafana and Azure Monitor. The sample application will use FastAPI, a frontend and PostgreSQL. This is a learning environment, not a production-certified landing zone.
+Build and exercise a reproducible Azure DevSecOps lab using GitHub, Azure DevOps YAML pipelines, Terraform, AKS, ACR, Key Vault, Docker, Helm, Ruff, Pytest and Trivy. The deployed sample uses a FastAPI backend, Node.js/Vite frontend and PostgreSQL. Some security tools remain future integration candidates. Azure Monitor was removed; Prometheus/Grafana are paused. This is a learning environment, not a production-certified landing zone.
 
 Design Dev and Prod together, deploy Dev first. Use reusable Terraform modules, separate state, federated pipeline identities and build-once/deploy-many image digests. Keep the monthly subscription budget at INR 2,000 for the lab; budget alerts are not spending caps. AKS may exceed this budget if left running.
 
@@ -887,20 +918,21 @@ Observed results: both HTTP 200; `/health` returned `{"status":"healthy"}`; `/re
 Backend and Helm implementation was validated locally, then submitted in GitHub PR #14 and squash-merged to `main` as commit `97ddffe`. The PostgreSQL Helm deployment was previously merged as commit `b100f2d`.
 
 
-## 7. Remaining implementation roadmap
+## 7. Current implementation roadmap (supersedes historical pending notes above)
 
-| Phase | Scope | Status |
+| Area | Status at 23 December 2026 | Next proof or action |
 |---|---|---|
-| 1 | Repository and tools | Completed |
-| 2 | Bootstrap, remote state, budget | Completed; security debt open |
-| 3 | Azure DevOps private project, GitHub integration, hosted agent entitlement, WIF, least-privilege RBAC, bootstrap pipeline | Completed (plan-only) |
-| 4 | Dev VNet, AKS, ACR, Key Vault, Terraform modules, approval-gated Dev apply and initial Kubernetes health | **Infrastructure and Kubernetes connectivity verified; ACR-to-AKS integration pending** |
-| 5 | FastAPI backend, PostgreSQL, Docker, local Minikube | Completed locally; frontend deferred |
-| 6 | Ruff, Pytest, Trivy, CI, immutable images | Pending |
-| 7 | Helm, application CD, approvals, rollback | Local Helm deployment completed; automated CD pending |
-| 8 | Azure Monitor, Prometheus, Grafana, storage diagnostics | Pending |
-| 9 | Security hardening and end-to-end validation | Pending |
-| 10 | Production private connectivity, HA, DR and governance | Pending |
+| GitHub, Terraform bootstrap and Dev remote state | Implemented | Preserve state integrity and PR evidence |
+| Azure DevOps WIF, variable group and Terraform saved-plan approval | Implemented | Capture identity boundary and approval behavior |
+| Dev AKS, ACR, restricted API, ingress, gateway TLS | Implemented and previously verified | Repeat smoke tests before interviews |
+| FastAPI backend, Vite frontend, PostgreSQL, Sealed Secrets | Deployed and Pods previously verified Running | Trace image version and deployment provenance |
+| Backend and frontend CI, application and platform CD | YAML committed and deployments previously validated | Audit branch/PR triggers, approval, image promotion and rollback |
+| Vulnerability scanning and blocking policy | Trivy image reporting present; blocking gates not yet implemented | Test deliberate policy failures and document remediation |
+| Incident response, release rollback, operational runbooks | Not yet evidenced end to end | Run controlled failure and recovery scenarios |
+| Azure Monitor / Container Insights | Removed and verified | No additional monitoring tasks while paused |
+| Self-hosted Prometheus / Grafana | Paused; not deployed | Revisit only on explicit decision |
+| Prod private connectivity, HA/DR | Designed / deferred | Do not claim provisioned production infrastructure |
+| Comprehensive security hardening | Final implementation phase | Complete only after delivery exercises, with validated controls |
 
 ## 8. References and maintenance
 
@@ -909,4 +941,4 @@ Backend and Helm implementation was validated locally, then submitted in GitHub 
 - Azure Verified Modules: https://azure.github.io/Azure-Verified-Modules/
 - Terraform Azure backend: https://developer.hashicorp.com/terraform/language/backend/azurerm
 
-After each validated milestone, update commands, expected outputs, decisions, troubleshooting, costs, open risks and phase status. Phase 4 evidence records the observed deployment and Kubernetes connectivity checks, not an independent production audit. Commit documentation with the corresponding implementation or a separate documentation commit. Do not mark future work completed. This edition reconstructs the implementation from the recorded conversation; code examples are functionally intended equivalents with shortened descriptions and generic placeholders, not an independently tested copy of the repository. Check the committed code for exact implementation details.
+After each validated milestone, update commands, expected outputs, decisions, troubleshooting, costs, open risks and phase status. Historical section-level claims such as 'application delivery pending' describe their original milestone only and are superseded by the current status above. Phase 4 evidence records the observed deployment and Kubernetes connectivity checks, not an independent production audit. Commit documentation with the corresponding implementation or a separate documentation commit. Do not mark future work completed. This edition reconstructs the implementation from the recorded conversation; code examples are functionally intended equivalents with shortened descriptions and generic placeholders, not an independently tested copy of the repository. Check the committed code for exact implementation details.

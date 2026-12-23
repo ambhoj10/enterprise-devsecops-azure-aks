@@ -1,12 +1,48 @@
 # Enterprise DevSecOps — Interview Guide
 
-**Version 0.4 | Phases 1–4 | Lead DevOps / DevSecOps Engineer**
+**Version 0.5 | Lead DevSecOps Engineer preparation | Current status: 23 December 2026**
 
-Use these as interview talking points, not memorized scripts. Structure answers as **decision → implementation → validation → limitation**. This is a personal Azure lab, **not** a production-certified platform. Phases 1–4 have completed the Dev infrastructure and AKS connectivity milestone; ACR-to-AKS integration, application delivery, observability and Production deployment are still pending.
+Use these as interview talking points, not memorized scripts. Structure answers as **decision → implementation → evidence → limitation / trade-off**. This is a personal Azure DevSecOps lab, **not employment production experience**. The Dev AKS infrastructure, backend/frontend pipelines, ACR integration, Helm-based application delivery and public ingress have been implemented and checked. Security gate enforcement and controlled recovery scenarios are next. Azure Monitor was removed, self-hosted monitoring is paused, and Prod is not deployed. Earlier phase Q&A below records what was true at that phase; use this current snapshot when answering today.
+
+
+## Current Lead DevSecOps interview narrative — evidence-based
+
+**Two-minute answer:** "I built a personal Azure DevSecOps lab to model enterprise delivery workflows. GitHub holds the application and Terraform code; Azure DevOps pipelines authenticate to Azure with Workload Identity Federation. Terraform plans run from `main` and require an environment approval before applying the saved plan. I deployed AKS with restricted public API ranges, Azure CNI Overlay/Cilium, Azure RBAC and identities; Helm delivers a FastAPI backend, Vite-built frontend and PostgreSQL. ACR holds build-ID-tagged images, and separate CD pipelines validate and deploy those images. I verified the application pods and public gateway. I am now auditing the existing CI security controls, strengthening the gates and running controlled rollback and incident scenarios. This is a Dev lab, not a production organization migration." Adapt only after verifying individual details.
+
+**What I can substantiate now:** Azure DevOps WIF and Terraform approval pipeline; AKS, ACR and ingress; Sealed Secrets controller; backend and frontend CI; independent Helm-based CD; live pod-status and resource-usage checks. **What I cannot yet claim:** organization-wide security ownership, fully enforced SAST/SCA/secret and image gates, signed artifact promotion, automated remediation, completed rollback drills, monitoring dashboards, or a deployed Prod environment.
+
+### Scenario questions for the next practical exercises
+
+**Q: How would you decide whether a security scan should block a release?** Identify finding source and confidence, severity, exploitability, reachability and business risk. Define the PR/main gate separately, handle false positives with time-bound reviewed exceptions, and demonstrate a failing plus a corrected build. **Current truth:** committed backend/frontend Trivy image scans use `--severity HIGH,CRITICAL --exit-code 0`, which produces a report without failing the job. A blocker is planned, not implemented.
+
+**Q: How do you trace a vulnerability to a production-like deployment?** Start with Git commit and Azure DevOps build ID, scan report, container image tag/digest in ACR, CD run parameters, Helm release history and Pod image ID. Compare a fixed rebuild and deployed result. **Exercise pending:** capture a complete, reproducible trace with sanitized links and logs.
+
+**Q: An AKS rollout fails readiness. What do you do?** Review `kubectl rollout status`, `describe pod`, events, container logs, readiness probe, Service selectors, DNS, dependencies and database connectivity; determine whether to fix forward or revert to the last known-good Helm revision. Preserve evidence of user impact and recovery time. **Exercise pending:** induce a controlled failure in Dev and verify rollback.
+
+**Q: Explain AKS authorized IP range management.** Dev `main.tf` passes `var.aks_authorized_ip_ranges` into the AKS module; the Azure DevOps Terraform pipeline reads `AKS_AUTHORIZED_IP_RANGES` from `vg-terraform-dev-common`. A separate literal `allowed_ip_ranges` under the Key Vault module is **not** the AKS API setting. The local plan can differ if variable inputs differ; the CI saved plan is the review point.
+
+**Q: Why did you remove Azure Monitor?** We deployed the Log Analytics Workspace, Container Insights and a DCR/DCRA, then observed healthy agents without confirmed ingestion. For this cost-conscious Dev lab we chose not to extend Azure monitoring and removed it through approved Terraform PR #59. Live checks confirmed `omsagent.enabled=false`, DCR/DCRA and workspace absent, and `ama-logs` Pods gone. Open-source Prometheus/Grafana were considered but explicitly paused. **Trade-off:** we currently lack a persistent metrics/log dashboard; `kubectl top`, Pod status, logs and events are still available for on-demand diagnostics.
+
+**Q: What would you standardize as a Lead DevSecOps Engineer?** Shared templates for quality and security controls, policy severity thresholds, immutable artifact provenance, WIF rather than persistent client secrets, environment approvals, audited exceptions, rollback runbooks, measurable DORA delivery indicators and cross-team ownership. Separate your **proposed operating model** from controls actually deployed in this lab.
+
+### Required evidence before making stronger claims
+
+| Topic | Evidence needed | Current level |
+|---|---|---|
+| Blocking security gates | Failed and successful pipeline runs, finding disposition | Not yet demonstrated |
+| Release provenance | Commit → CI build → ACR digest → CD/Helm revision | Partly implemented; full trace pending |
+| Release rollback | Deliberate failure, rollback command / pipeline, health recheck | Pending |
+| Incident recovery | Initial symptoms, investigation, root cause, prevention | Pending |
+| Governance | RBAC matrix, approval checks, exception process | Partially implemented; review pending |
+| Monitoring | Dashboard evidence | Paused, not deployed |
+
+### Lead-level storytelling template
+
+Answer: **problem and impact → architecture decision → actual implementation → measurable/testable evidence → trade-off and next improvement**. Never represent a hypothetical incident, production deployment or organizational responsibility as work completed in this lab. If drawing on actual CGI/other employment experience, label that separately and accurately.
 
 ## Phase 1 — Architecture and design
 
-**1. Explain your project.** I am building an enterprise-style Azure DevSecOps platform using GitHub, Azure DevOps YAML pipelines, Terraform, AKS, ACR and Key Vault. I have implemented the repository, Terraform bootstrap, WIF-secured pipeline and Dev infrastructure, and verified AKS Kubernetes connectivity. Containerized applications, image delivery and monitoring are next.
+**1. Explain your project.** I built an enterprise-style personal DevSecOps lab using GitHub, Azure DevOps YAML, Terraform, AKS, ACR and Key Vault. I have implemented WIF-secured provisioning, approval-gated Terraform, backend/frontend CI and Helm-based deployment to AKS, and verified running ReleaseGuard workloads. Security gate enforcement and rollback drills are next; monitoring is paused.
 
 **2. Why Azure DevOps rather than GitHub Actions?** Both are capable. I chose Azure DevOps for service connections, environment approvals and resource-level governance while keeping GitHub as the source of truth.
 
@@ -231,7 +267,7 @@ Implement automated quality and security gates using Ruff, Pytest, Docker build 
 
 **Does a successful plan guarantee a successful apply?** No. Azure RBAC propagation, quota, API/provider behavior and changes after planning can still cause failures.
 
-**Is this production-ready?** No. The implemented result is a verified Dev infrastructure and Kubernetes connectivity milestone. Production availability, private connectivity, application delivery, security remediation and recovery testing are future tasks.
+**Is this production-ready?** No. It is a Dev lab with verified infrastructure and application delivery. Production availability, private connectivity, consistent security gate enforcement and recovery testing remain future tasks.
 
 ## Useful commands to remember
 
@@ -258,4 +294,4 @@ az aks show -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci \
 
 ## Revision technique
 
-For each question, explain **why**, **how**, **proof**, and **trade-off**. Never imply that future work (ACR integration, container deployment, monitoring, Prod) has already been implemented. For exact module settings and decision history, consult `docs/devsecops-guide.md` and the committed Terraform/pipeline sources. Update this guide after the next verified milestone.
+For each question, explain **why**, **how**, **proof**, and **trade-off**. ACR and container deployment are implemented; monitoring is paused and Prod is not provisioned. Never imply missing security gates or recovery exercises were completed. For exact module settings and decision history, consult `docs/devsecops-guide.md` and the committed Terraform/pipeline sources. Update this guide after the next verified milestone.
