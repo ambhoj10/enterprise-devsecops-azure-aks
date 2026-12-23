@@ -1,0 +1,13 @@
+
+# ReleaseGuard Dev - AKS-managed TLS certificate
+# Certificate renewal is handled by AKS.
+
+apiVersion: approuting.kubernetes.azure.com/v1alpha1
+kind: DefaultDomainCertificate
+metadata:
+  name: releaseguard-default-domain-cert
+  namespace: releaseguard
+spec:
+  target:
+    secret: releaseguard-default-domain-tls
+
