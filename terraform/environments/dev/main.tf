@@ -93,3 +93,15 @@ module "aks" {
   tags = var.tags
 }
 
+
+# Dev Monitoring - Log Analytics
+
+module "monitoring" {
+  source = "../../modules/monitoring"
+
+  name                = "law-devsecops-dev-ci"
+  location            = azurerm_resource_group.dev.location
+  resource_group_name = azurerm_resource_group.dev.name
+
+  tags = var.tags
+}
