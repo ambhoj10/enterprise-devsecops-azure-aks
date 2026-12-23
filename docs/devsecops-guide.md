@@ -1,6 +1,8 @@
 # DevSecOps Guide
 ## End-to-End Enterprise Implementation
 
+**Architecture reference:** [Enterprise DevSecOps Architecture & Operations Handbook](architecture-operations-handbook.md) — HLD, component-level LLD, pipeline and request flows, ADRs, operations and evidence register. This Implementation Guide retains hands-on steps and historical implementation records.
+
 **Version:** 0.5 | **Current focus (23 December 2026):** Lead DevSecOps Engineer hands-on readiness; Dev infrastructure, CI and AKS application delivery implemented; monitoring explicitly paused; security gates, recovery exercises and hardening remain to be verified.
 
 ## How to use this guide

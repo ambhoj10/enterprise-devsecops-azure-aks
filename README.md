@@ -1,47 +1,41 @@
-
 # Enterprise DevSecOps Platform on Azure
 
-An end-to-end enterprise DevSecOps reference implementation
-using Azure, Azure DevOps, GitHub, Terraform and Kubernetes.
+A hands-on, evidence-driven Azure DevSecOps reference project designed to prepare for **Lead DevOps / Lead DevSecOps Engineer** responsibilities. The goal is to demonstrate infrastructure automation, delivery, security boundaries, application operations, governance and incident/recovery exercises—not to maximize tool count.
 
-## Objectives
+## Start here
 
-- Automated infrastructure provisioning using Terraform.
-- Enterprise CI/CD using Azure DevOps YAML pipelines.
-- Continuous code quality and security validation.
-- Containerized application deployment on AKS.
-- Secure secrets and identity management.
-- Monitoring and observability.
-- Cost optimization and operational best practices.
+1. **[Architecture & Operations Handbook](docs/architecture-operations-handbook.md)** — complete HLD, LLD, Azure resource catalogue, pipeline flows, Kubernetes request flow, identity/security boundaries, ADRs, runbooks and evidence index.
+2. **[DevSecOps Implementation Guide](docs/devsecops-guide.md)** — step-by-step implementation history, validation, current roadmap and recorded decisions.
+3. **[DevSecOps Interview Guide](docs/devsecops-interview-guide.md)** — Lead-level interview Q&A, truthful project narrative, troubleshooting and trade-offs.
+4. [Environment Strategy ADR](docs/adr/001-environment-strategy.md) and [Terraform Security Exceptions](docs/security/terraform-security-exceptions.md).
 
-## Technology Stack
+## Current Dev platform
 
-| Component | Technology |
+| Area | Actual implementation |
 |---|---|
-| Source Control | GitHub |
-| CI/CD | Azure DevOps |
-| Cloud | Microsoft Azure |
-| Infrastructure as Code | Terraform |
-| Backend | Python FastAPI |
-| Database | PostgreSQL |
-| Containerization | Docker |
-| Container Registry | Azure Container Registry |
-| Orchestration | Azure Kubernetes Service |
-| Deployment | Helm |
-| Code Quality | SonarQube |
-| Security | Trivy, Checkov |
-| Secrets | Azure Key Vault |
-| Monitoring | Prometheus, Grafana, Azure Monitor |
+| Source | GitHub feature branches, pull requests and `main` |
+| CI/CD | Azure DevOps YAML, WIF service connections, hosted agents, approval environments |
+| IaC | Terraform with Azure Blob remote state and reusable modules |
+| Azure | Dev VNet, restricted-public AKS, ACR, Key Vault, identities, static public ingress IP |
+| Workloads | Python FastAPI backend; Node.js/Vite React frontend served by Nginx; PostgreSQL 16 |
+| Orchestration | AKS, Helm, Kubernetes Deployments, StatefulSet, Services, PVC and Sealed Secrets |
+| Ingress | AKS-managed Istio Gateway API, public HTTPS and path-based HTTPRoute |
+| Validation | Ruff/Pytest, frontend lint/build, Trivy vulnerability reports and Terraform IaC reports |
+| Monitoring | **Paused**. Azure Monitor/Container Insights was removed via approved Terraform; Prometheus/Grafana not deployed |
+| Security enforcement | Scanning exists but Trivy currently reports rather than blocks; gate work is planned |
 
-## Repository Structure
+**Status as of 23 December 2026:** Dev infrastructure and application were deployed and verified in prior runs; AKS is now stopped to reduce costs. Prod is not deployed. Security-gate enforcement, rollback drills, comprehensive hardening and operational evidence consolidation are next. Do not describe this lab as a production-certified platform.
 
-- app/         Application source code
-- terraform/   Infrastructure as Code
-- helm/        Kubernetes deployment charts
-- pipelines/   Azure DevOps YAML pipelines
-- monitoring/  Monitoring configurations
-- docs/        Architecture and documentation
+## Repository layout
 
-## Project Status
+- `app/backend/` — FastAPI, tests and Dockerfile.
+- `app/frontend/` — React/Vite, Nginx and Dockerfile.
+- `terraform/bootstrap/` — remote-state foundation and Azure budget.
+- `terraform/environments/dev/` — Dev resource composition, RBAC and gateway setup.
+- `terraform/modules/` — networking, AKS, ACR and Key Vault.
+- `pipelines/` — Terraform, CI, platform CD and application CD.
+- `helm/` — backend, frontend, database and Sealed Secrets configuration.
+- `kubernetes/gateway/` — Gateway API / TLS resources.
+- `docs/` — implementation, interview, architecture, ADR and exception records.
 
-Under development.
+**Implementation policy:** GitHub PR → merge → local `main` sync; Terraform changes only through approved Azure DevOps WIF workflows; no unnecessary manual infrastructure changes. Monitoring stays on hold unless explicitly reprioritized.
