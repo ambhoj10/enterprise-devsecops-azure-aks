@@ -39,7 +39,7 @@
 
 ### HLD-A — Provisioning, delivery and data plane
 
-\`\`\`mermaid
+```mermaid
 flowchart TB
   Dev["Developer"] --> GitHub["GitHub: source / IaC / pipelines / charts"]
   GitHub --> CI["Azure DevOps: CI on PR/main"]
@@ -58,13 +58,13 @@ flowchart TB
   Istio -->|"HTTPRoute /"| FE["Frontend ClusterIP :8080 — Nginx / React"]
   Istio -->|"HTTPRoute /api, rewrite prefix"| API["Backend ClusterIP :8000 — FastAPI"]
   API -->|"TCP 5432"| PG["PostgreSQL StatefulSet / PVC 5Gi"]
-\`\`\`
+```
 
 **Explanation:** The Azure management plane (Terraform/CI/CD) and runtime request/data plane are separate. GitHub does not directly provision infrastructure. The Terraform pipeline is different from the Helm application deployment pipelines. Application services do not each need a public Load Balancer.
 
 ### HLD-B — Trust boundaries
 
-\`\`\`mermaid
+```mermaid
 flowchart LR
   Internet["Untrusted Internet"] -->|"443 only"| GW["Public ingress: LB + Istio TLS"]
   GW -->|"Gateway API"| NS["releaseguard namespace"]
@@ -74,7 +74,7 @@ flowchart LR
   SA["Gateway TLS Kubernetes ServiceAccount"] -->|"Federated identity"| KV["Azure Key Vault"]
   Sealed["Encrypted SealedSecret in Git"] --> Controller["Sealed Secrets Controller"] --> Secret["Kubernetes Secret"]
   Secret --> PG["PostgreSQL / Backend Pods"]
-\`\`\`
+```
 
 Secrets and release authority cross different trust boundaries: CI's Azure service principal is **not** the kubelet identity; Kubernetes TLS Workload Identity is **not** the database's Sealed Secret.
 
@@ -84,13 +84,13 @@ Secrets and release authority cross different trust boundaries: CI's Azure servi
 
 | Component | Actual Dev design | Source |
 |---|---|---|
-| Bootstrap RG | \`rg-devsecops-tfstate-ci\` | \`terraform/bootstrap/main.tf\` |
-| Storage account | \`stdevsecopstfstate1234\`; Standard ZRS | \`terraform/bootstrap/main.tf\` |
-| Backend authentication | Microsoft Entra / Azure AD, not storage access keys | \`terraform/bootstrap/backend.tf\` |
-| Bootstrap state | container \`bootstrap\`, key \`bootstrap.tfstate\` | \`terraform/bootstrap/backend.tf\` |
-| Dev state | container \`dev\`, key \`dev.tfstate\` | \`terraform/environments/dev/backend.tf\` |
-| State protection | blob versioning, delete retention, CanNotDelete resource lock, \`prevent_destroy\` on storage | \`terraform/bootstrap/main.tf\` |
-| Budget | subscription budget and 50/75/90/100% alert thresholds; **not** a spend cap | \`terraform/bootstrap/main.tf\` |
+| Bootstrap RG | `rg-devsecops-tfstate-ci` | `terraform/bootstrap/main.tf` |
+| Storage account | `stdevsecopstfstate1234`; Standard ZRS | `terraform/bootstrap/main.tf` |
+| Backend authentication | Microsoft Entra / Azure AD, not storage access keys | `terraform/bootstrap/backend.tf` |
+| Bootstrap state | container `bootstrap`, key `bootstrap.tfstate` | `terraform/bootstrap/backend.tf` |
+| Dev state | container `dev`, key `dev.tfstate` | `terraform/environments/dev/backend.tf` |
+| State protection | blob versioning, delete retention, CanNotDelete resource lock, `prevent_destroy` on storage | `terraform/bootstrap/main.tf` |
+| Budget | subscription budget and 50/75/90/100% alert thresholds; **not** a spend cap | `terraform/bootstrap/main.tf` |
 
 A future Prod state container is part of the design; no Prod AKS or workload is deployed. State network endpoint is currently public with RBAC/authentication controls; treat network hardening as an outstanding exception.
 
@@ -98,33 +98,33 @@ A future Prod state container is part of the design; no Prod AKS or workload is 
 
 | Resource | Configuration | Authoritative path |
 |---|---|---|
-| Dev RG | \`rg-devsecops-dev-ci\`, Central India | \`terraform/environments/dev/main.tf\` |
-| VNet | \`vnet-devsecops-dev-ci\`, \`10.10.0.0/16\` | \`terraform/modules/networking/main.tf\` |
-| AKS subnet | \`snet-aks-dev-ci\`, \`10.10.1.0/24\` | same |
-| NSG | \`nsg-aks-dev-ci\`; public HTTPS inbound rule on port 443 | same |
-| AKS | \`aks-devsecops-dev-ci\`, Kubernetes 1.36.6, SKU Free | \`terraform/modules/aks/main.tf\` |
-| Node pool | \`system\`, 1 × \`Standard_D4s_v3\`, 64 GiB OS disk, no node public IP, no autoscale | same |
-| AKS pod/network | Azure CNI Overlay, Cilium, Pod \`10.100.0.0/16\`, Service \`10.200.0.0/16\`, DNS \`10.200.0.10\` | same |
-| AKS API | Public but restricted to approved IPv4 CIDRs; **not** a private cluster | same + Dev \`main.tf\` |
-| Container registry | \`acrdevsecopsdevci.azurecr.io\`, Basic, admin user disabled; public endpoint with RBAC | \`terraform/modules/acr/main.tf\` |
-| Key Vault | \`kv-devsecops-dev-ci\`, Standard, RBAC-enabled; deny-by-default IP firewall | \`terraform/modules/keyvault/main.tf\` |
-| Ingress public IP | \`pip-releaseguard-dev-ingress\`, static Standard IP, DNS label \`releaseguard-devsecops\` | \`terraform/environments/dev/public-ingress.tf\` |
+| Dev RG | `rg-devsecops-dev-ci`, Central India | `terraform/environments/dev/main.tf` |
+| VNet | `vnet-devsecops-dev-ci`, `10.10.0.0/16` | `terraform/modules/networking/main.tf` |
+| AKS subnet | `snet-aks-dev-ci`, `10.10.1.0/24` | same |
+| NSG | `nsg-aks-dev-ci`; public HTTPS inbound rule on port 443 | same |
+| AKS | `aks-devsecops-dev-ci`, Kubernetes 1.36.6, SKU Free | `terraform/modules/aks/main.tf` |
+| Node pool | `system`, 1 × `Standard_D4s_v3`, 64 GiB OS disk, no node public IP, no autoscale | same |
+| AKS pod/network | Azure CNI Overlay, Cilium, Pod `10.100.0.0/16`, Service `10.200.0.0/16`, DNS `10.200.0.10` | same |
+| AKS API | Public but restricted to approved IPv4 CIDRs; **not** a private cluster | same + Dev `main.tf` |
+| Container registry | `acrdevsecopsdevci.azurecr.io`, Basic, admin user disabled; public endpoint with RBAC | `terraform/modules/acr/main.tf` |
+| Key Vault | `kv-devsecops-dev-ci`, Standard, RBAC-enabled; deny-by-default IP firewall | `terraform/modules/keyvault/main.tf` |
+| Ingress public IP | `pip-releaseguard-dev-ingress`, static Standard IP, DNS label `releaseguard-devsecops` | `terraform/environments/dev/public-ingress.tf` |
 
-**Operational nuance:** \`AKS_AUTHORIZED_IP_RANGES\` from Azure DevOps variable group \`vg-terraform-dev-common\` becomes \`TF_VAR_aks_authorized_ip_ranges\` in \`pipelines/terraform.yml\`. It controls **AKS API access** through \`module.aks\`. The separate literal \`allowed_ip_ranges\` in \`module.keyvault\` controls **Key Vault firewall access**, not the AKS API. Local plans may differ if local variables are not identical to the CI variable group.
+**Operational nuance:** `AKS_AUTHORIZED_IP_RANGES` from Azure DevOps variable group `vg-terraform-dev-common` becomes `TF_VAR_aks_authorized_ip_ranges` in `pipelines/terraform.yml`. It controls **AKS API access** through `module.aks`. The separate literal `allowed_ip_ranges` in `module.keyvault` controls **Key Vault firewall access**, not the AKS API. Local plans may differ if local variables are not identical to the CI variable group.
 
 ### 3.3 Identities and roles
 
 | Identity / control | Reason and scope | Code |
 |---|---|---|
-| Azure DevOps WIF \`sc-azure-dev-wif\` | Azure CLI/Terraform and deployment authentication via token federation; no persistent service-principal secret in YAML | \`pipelines/terraform.yml\`, CD YAML |
-| Bootstrap WIF \`sc-azure-bootstrap-wif\` | Bootstrap plan identity, separate from Dev service connection | \`pipelines/bootstrap.yml\` |
-| AKS control-plane UAMI \`id-aks-devsecops-dev-ci\` | Subnet-scoped Network Contributor; public IP attachment RBAC also granted | \`aks-identity.tf\`, \`public-ingress.tf\` |
-| AKS kubelet identity | Scoped \`AcrPull\` on Dev ACR | \`acr-rbac.tf\` |
-| Platform CD principal | \`Azure Kubernetes Service RBAC Cluster Admin\` at AKS scope; **broad Dev permission to review** | \`aks-platform-rbac.tf\` |
-| Gateway TLS UAMI \`id-releaseguard-dev-gateway-tls\` | Federated with \`releaseguard/releaseguard-gateway-tls\` ServiceAccount; Key Vault Secrets User | \`aks-gateway-tls-identity.tf\`, \`aks-gateway-keyvault-rbac.tf\` |
-| AKS users | Entra authentication and Azure RBAC, local accounts disabled | \`terraform/modules/aks/main.tf\` |
+| Azure DevOps WIF `sc-azure-dev-wif` | Azure CLI/Terraform and deployment authentication via token federation; no persistent service-principal secret in YAML | `pipelines/terraform.yml`, CD YAML |
+| Bootstrap WIF `sc-azure-bootstrap-wif` | Bootstrap plan identity, separate from Dev service connection | `pipelines/bootstrap.yml` |
+| AKS control-plane UAMI `id-aks-devsecops-dev-ci` | Subnet-scoped Network Contributor; public IP attachment RBAC also granted | `aks-identity.tf`, `public-ingress.tf` |
+| AKS kubelet identity | Scoped `AcrPull` on Dev ACR | `acr-rbac.tf` |
+| Platform CD principal | `Azure Kubernetes Service RBAC Cluster Admin` at AKS scope; **broad Dev permission to review** | `aks-platform-rbac.tf` |
+| Gateway TLS UAMI `id-releaseguard-dev-gateway-tls` | Federated with `releaseguard/releaseguard-gateway-tls` ServiceAccount; Key Vault Secrets User | `aks-gateway-tls-identity.tf`, `aks-gateway-keyvault-rbac.tf` |
+| AKS users | Entra authentication and Azure RBAC, local accounts disabled | `terraform/modules/aks/main.tf` |
 
-**AzureRM/AzAPI split:** AzureRM owns the AKS cluster resource; AzAPI configures preview Application Routing / Istio Gateway API. \`ignore_changes = [web_app_routing]\` prevents AzureRM from reverting separately managed routing configuration. Read \`aks-gateway-api.tf\` before modifying it.
+**AzureRM/AzAPI split:** AzureRM owns the AKS cluster resource; AzAPI configures preview Application Routing / Istio Gateway API. `ignore_changes = [web_app_routing]` prevents AzureRM from reverting separately managed routing configuration. Read `aks-gateway-api.tf` before modifying it.
 
 ## 4. Low-Level Design — Kubernetes and traffic
 
@@ -132,21 +132,21 @@ A future Prod state container is part of the design; no Prod AKS or workload is 
 
 | Component | Kubernetes workload | Runtime image / deployment values | Connectivity |
 |---|---|---|---|
-| Frontend | Deployment \`releaseguard-ui-frontend\`, 1 replica | Vite-built React assets served by Nginx; ACR \`releaseguard-frontend\`; committed Dev default image tag \`89\` | \`ClusterIP :8080\`, health \`/nginx-health\` |
-| Backend | Deployment \`releaseguard-api-backend\`, 1 replica | Python FastAPI and SQLAlchemy; ACR \`releaseguard-backend\`; committed Dev default image tag \`79\` | \`ClusterIP :8000\`, \`/health\` and \`/ready\` |
-| Database | StatefulSet \`releaseguard-postgresql\`, 1 replica | \`postgres:16\`, database \`releaseguard\` | \`ClusterIP :5432\`, 5Gi \`managed-csi\` PVC |
-| Sealed Secrets | Controller in \`kube-system\` | \`sealed-secrets/sealed-secrets\` chart pinned to \`2.22.0\` | Reconciles encrypted SealedSecret into Secret \`releaseguard-postgresql-auth\` |
-| Gateway | AKS-managed Istio gateway Pods | \`GatewayClass approuting-istio\` | Public HTTPS :443, then ClusterIP targets |
+| Frontend | Deployment `releaseguard-ui-frontend`, 1 replica | Vite-built React assets served by Nginx; ACR `releaseguard-frontend`; committed Dev default image tag `89` | `ClusterIP :8080`, health `/nginx-health` |
+| Backend | Deployment `releaseguard-api-backend`, 1 replica | Python FastAPI and SQLAlchemy; ACR `releaseguard-backend`; committed Dev default image tag `79` | `ClusterIP :8000`, `/health` and `/ready` |
+| Database | StatefulSet `releaseguard-postgresql`, 1 replica | `postgres:16`, database `releaseguard` | `ClusterIP :5432`, 5Gi `managed-csi` PVC |
+| Sealed Secrets | Controller in `kube-system` | `sealed-secrets/sealed-secrets` chart pinned to `2.22.0` | Reconciles encrypted SealedSecret into Secret `releaseguard-postgresql-auth` |
+| Gateway | AKS-managed Istio gateway Pods | `GatewayClass approuting-istio` | Public HTTPS :443, then ClusterIP targets |
 
 **These image tags are values-file defaults, not proof of the images currently running.** The CD pipelines override image tags using a numeric CI build ID. The active revision must be inspected from the cluster or deployment history after starting AKS.
 
 **Backend Pod security:** runs as non-root UID/GID 10001, seccomp RuntimeDefault, allowPrivilegeEscalation false, drops all capabilities. Backend resource requests 100m/128Mi, limits 500m/512Mi. Frontend requests 50m/64Mi, limits 250m/256Mi. PostgreSQL requests 100m/256Mi, limits 500m/1Gi. Validate actual policy coverage before claiming complete hardening.
 
-**Probes:** backend \`/health\` only checks process responsiveness; \`/ready\` executes a database query and returns HTTP 503 when DB unavailable. Frontend Nginx \`/nginx-health\` reports its HTTP availability. PostgreSQL probes use \`pg_isready\`; a running Pod alone is not full application readiness.
+**Probes:** backend `/health` only checks process responsiveness; `/ready` executes a database query and returns HTTP 503 when DB unavailable. Frontend Nginx `/nginx-health` reports its HTTP availability. PostgreSQL probes use `pg_isready`; a running Pod alone is not full application readiness.
 
 ### 4.2 Public ingress LLD
 
-\`\`\`mermaid
+```mermaid
 sequenceDiagram
   participant Browser
   participant LB as AKS Standard Load Balancer
@@ -168,16 +168,16 @@ sequenceDiagram
     Route->>FE: Forward to frontend
     FE-->>Browser: Static SPA assets
   end
-\`\`\`
+```
 
-Actual manifests: \`kubernetes/gateway/releaseguard-public-dev.yaml\` (Gateway), \`releaseguard-public-route-dev.yaml\` (HTTPRoute), \`releaseguard-default-domain-certificate.yaml\` (AKS-managed TLS request), \`releaseguard-tls-serviceaccount.yaml\` (federated ServiceAccount). The TLS hostname is fixed in the checked-in manifests; avoid assuming that changing the static public IP DNS label automatically changes that hostname.
+Actual manifests: `kubernetes/gateway/releaseguard-public-dev.yaml` (Gateway), `releaseguard-public-route-dev.yaml` (HTTPRoute), `releaseguard-default-domain-certificate.yaml` (AKS-managed TLS request), `releaseguard-tls-serviceaccount.yaml` (federated ServiceAccount). The TLS hostname is fixed in the checked-in manifests; avoid assuming that changing the static public IP DNS label automatically changes that hostname.
 
-The historical \`kubernetes/gateway/releaseguard-dev.yaml\` contains a former private Gateway. The platform pipeline has \`cleanup-private-gateway\` action for removing that former Gateway. **Do not describe a two-load-balancer public request chain.**
+The historical `kubernetes/gateway/releaseguard-dev.yaml` contains a former private Gateway. The platform pipeline has `cleanup-private-gateway` action for removing that former Gateway. **Do not describe a two-load-balancer public request chain.**
 
 ### 4.3 Application data and secret lifecycle
 
-1. SealedSecret ciphertext is stored in Git under \`helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml\`; the controller produces Kubernetes Secret \`releaseguard-postgresql-auth\`.
-2. PostgreSQL StatefulSet reads its password via \`secretKeyRef\` and writes data to a dedicated PVC using \`managed-csi\`.
+1. SealedSecret ciphertext is stored in Git under `helm/postgresql/sealed-secrets/postgresql-aks-dev.yaml`; the controller produces Kubernetes Secret `releaseguard-postgresql-auth`.
+2. PostgreSQL StatefulSet reads its password via `secretKeyRef` and writes data to a dedicated PVC using `managed-csi`.
 3. FastAPI reads its database configuration and password through its Deployment environment variables; its Service is private.
 4. The Key Vault CSI add-on is enabled on AKS, and a separate gateway TLS identity exists. **Do not claim PostgreSQL credentials are currently fetched from Key Vault**; the manifest uses Sealed Secrets.
 5. Backups, restoration testing, sealed-secret recovery and key lifecycle controls need further evidence.
@@ -186,7 +186,7 @@ The historical \`kubernetes/gateway/releaseguard-dev.yaml\` contains a former pr
 
 **Source:** [Terraform Dev pipeline](../pipelines/terraform.yml); [Bootstrap pipeline](../pipelines/bootstrap.yml).
 
-\`\`\`mermaid
+```mermaid
 flowchart TD
   A["Terraform PR merged to main"] --> B["Manual Azure DevOps pipeline: action=plan/apply"]
   B --> C["Install pinned Terraform and Trivy"]
@@ -200,49 +200,49 @@ flowchart TD
   J -->|Rejected| K["No apply"]
   J -->|Approved| L["Apply same saved plan"]
   L --> M["Terraform outputs / resource checks"]
-\`\`\`
+```
 
-**Details:** Manual execution from \`main\`, hosted \`ubuntu-24.04\`, Terraform \`1.16.1\`; WIF \`sc-azure-dev-wif\`; variable group \`vg-terraform-dev-common\`; \`ARM_USE_OIDC=true\`, \`ARM_USE_AZUREAD=true\`. Azure DevOps saves plan artifact \`dev-tfplan\` and applies that artifact after approval. Trivy IaC uses \`--exit-code 0\`, so it reports rather than blocks. Approval confirms authorization; it is not proof that a plan is safe—inspect resource replacements, unexpected IP changes, destroy actions and secrets.
+**Details:** Manual execution from `main`, hosted `ubuntu-24.04`, Terraform `1.16.1`; WIF `sc-azure-dev-wif`; variable group `vg-terraform-dev-common`; `ARM_USE_OIDC=true`, `ARM_USE_AZUREAD=true`. Azure DevOps saves plan artifact `dev-tfplan` and applies that artifact after approval. Trivy IaC uses `--exit-code 0`, so it reports rather than blocks. Approval confirms authorization; it is not proof that a plan is safe—inspect resource replacements, unexpected IP changes, destroy actions and secrets.
 
-**Bootstrap distinction:** \`pipelines/bootstrap.yml\` is plan-only. Initial state foundation creation was performed in the earlier bootstrap phase; do not claim the current bootstrap pipeline applies resources automatically.
+**Bootstrap distinction:** `pipelines/bootstrap.yml` is plan-only. Initial state foundation creation was performed in the earlier bootstrap phase; do not claim the current bootstrap pipeline applies resources automatically.
 
-**Example verified change:** In PR #59, removing the monitoring module and \`oms_agent\` was followed by a Terraform pipeline apply; then CLI reported Container Insights disabled, workspace/DCR/DCRA absent and \`ama-logs\` Pods removed. This is evidence of successful infrastructure lifecycle management.
+**Example verified change:** In PR #59, removing the monitoring module and `oms_agent` was followed by a Terraform pipeline apply; then CLI reported Container Insights disabled, workspace/DCR/DCRA absent and `ama-logs` Pods removed. This is evidence of successful infrastructure lifecycle management.
 
 ## 6. Exact software CI workflows
 
-| Step | Backend CI \`releaseguard-backend-ci.yml\` | Frontend CI \`releaseguard-frontend-ci.yml\` |
+| Step | Backend CI `releaseguard-backend-ci.yml` | Frontend CI `releaseguard-frontend-ci.yml` |
 |---|---|---|
 | Source | GitHub changes to backend / pipeline | GitHub changes to frontend / pipeline |
 | Build agent | Ubuntu 24.04 | Ubuntu 24.04 |
 | Runtime | Python 3.13 | Node.js 26.x |
-| Quality | Ruff, Pytest + published JUnit results | \`npm ci\`, \`npm run lint\`, \`npm run build\` |
-| Container build | Backend Dockerfile; tag = Azure DevOps \`Build.BuildId\` | Frontend Dockerfile; same tag convention |
-| Image security | Trivy image \`--scanners vuln --severity HIGH,CRITICAL --exit-code 0\` | Same reporting-only behavior |
-| Publish | Only successful \`main\` non-PR builds push to ACR | Same |
-| Artifact | \`acrdevsecopsdevci.azurecr.io/releaseguard-backend:<BuildId>\` | \`acrdevsecopsdevci.azurecr.io/releaseguard-frontend:<BuildId>\` |
+| Quality | Ruff, Pytest + published JUnit results | `npm ci`, `npm run lint`, `npm run build` |
+| Container build | Backend Dockerfile; tag = Azure DevOps `Build.BuildId` | Frontend Dockerfile; same tag convention |
+| Image security | Trivy image `--scanners vuln --severity HIGH,CRITICAL --exit-code 0` | Same reporting-only behavior |
+| Publish | Only successful `main` non-PR builds push to ACR | Same |
+| Artifact | `acrdevsecopsdevci.azurecr.io/releaseguard-backend:<BuildId>` | `acrdevsecopsdevci.azurecr.io/releaseguard-frontend:<BuildId>` |
 
-The GitHub PR validation setup must also be checked in actual GitHub branch protection/Azure DevOps integration; YAML alone does not prove a required branch check is configured. The backend trigger pattern differs from frontend (\`app/backend/*\` versus \`app/frontend/**\`), which is a candidate for auditing nested-file change detection.
+The GitHub PR validation setup must also be checked in actual GitHub branch protection/Azure DevOps integration; YAML alone does not prove a required branch check is configured. The backend trigger pattern differs from frontend (`app/backend/*` versus `app/frontend/**`), which is a candidate for auditing nested-file change detection.
 
 **Not yet implemented as enforceable gates:** demonstrated SAST, SCA dependency policies, dedicated secret scanning, SBOM quality gates, blocking image vulnerabilities, provenance signing and automatic remediation. Do not infer these from a README technology list.
 
 ## 7. Exact platform and application CD workflows
 
 ### 7.1 Platform CD
-\`pipelines/aks-platform-cd.yml\` (manual on main, \`validate\` by default; \`deploy\` or \`cleanup-private-gateway\` explicitly selected).
+`pipelines/aks-platform-cd.yml` (manual on main, `validate` by default; `deploy` or `cleanup-private-gateway` explicitly selected).
 - Validate pinned Sealed Secrets chart, AKS access, TLS ServiceAccount, managed default-domain certificate, public Gateway and HTTPRoute.
-- After approval in \`aks-dev-platform\`, install/upgrade Sealed Secrets chart \`2.22.0\` in \`kube-system\`; apply ServiceAccount, certificate, public Gateway and route via **AKS Run Command**.
+- After approval in `aks-dev-platform`, install/upgrade Sealed Secrets chart `2.22.0` in `kube-system`; apply ServiceAccount, certificate, public Gateway and route via **AKS Run Command**.
 - Separate controlled cleanup stage removes a retired private Gateway. The repository retains its historical manifest.
 
 ### 7.2 Backend + PostgreSQL CD
-\`pipelines/aks-app-cd.yml\` (manual \`validate\` or \`deploy\` from main, \`imageTag\` numeric).
+`pipelines/aks-app-cd.yml` (manual `validate` or `deploy` from main, `imageTag` numeric).
 - Helm lint + template PostgreSQL and backend; verify SealedSecret structure; check ACR image tag exists.
-- After \`aks-dev-app\` environment approval, package Helm charts and execute \`az aks command invoke\`.
-- Reconcile encrypted Secret, wait for Kubernetes Secret, \`helm upgrade --install releaseguard\` (PostgreSQL), then \`helm upgrade --install releaseguard-api\` (backend).
+- After `aks-dev-app` environment approval, package Helm charts and execute `az aks command invoke`.
+- Reconcile encrypted Secret, wait for Kubernetes Secret, `helm upgrade --install releaseguard` (PostgreSQL), then `helm upgrade --install releaseguard-api` (backend).
 - Wait for StatefulSet/Deployment rollouts; print Pods, Services and PVC.
 - **Existing script handles error exit and waits; an explicit automatic rollback policy is not established.**
 
 ### 7.3 Frontend CD
-\`pipelines/aks-frontend-cd.yml\`: manual validate/deploy, \`imageTag\` numeric, verifies the ACR image, Helm lints and templates, uses approval environment \`aks-dev-app\`, then deploys frontend Helm release \`releaseguard-ui\`, waits for frontend rollout.
+`pipelines/aks-frontend-cd.yml`: manual validate/deploy, `imageTag` numeric, verifies the ACR image, Helm lints and templates, uses approval environment `aks-dev-app`, then deploys frontend Helm release `releaseguard-ui`, waits for frontend rollout.
 
 ### 7.4 Why Run Command?
 Microsoft-hosted agents connect to the Azure control-plane API with WIF, then invoke Kubernetes-side deployment through Azure's AKS Run Command. That avoids relying on the hosted agent's changing outbound IP as a directly authorized Kubernetes API client. It also introduces a privileged operational path that must be governed, approved and audited.
@@ -252,11 +252,11 @@ To trace a version, correlate **Git commit → CI Build ID → image tag in ACR 
 
 ## 8. Runtime walkthrough: one user request
 
-1. The browser resolves the configured managed \`aksapp.io\` application hostname.
+1. The browser resolves the configured managed `aksapp.io` application hostname.
 2. HTTPS traffic reaches the **reserved static IP** associated with the AKS-managed Standard Load Balancer.
-3. The managed Istio Gateway listens on 443 and terminates TLS with Secret \`releaseguard-default-domain-tls\`.
-4. HTTPRoute matches the hostname, then path. \`/api\` is rewritten to \`/\` and forwarded to \`releaseguard-api-backend:8000\`; \`/\` is forwarded to \`releaseguard-ui-frontend:8080\`.
-5. Frontend Nginx serves bundled React/Vite static content. Backend FastAPI serves its API; database-dependent readiness uses SQLAlchemy to run \`SELECT 1\` against PostgreSQL.
+3. The managed Istio Gateway listens on 443 and terminates TLS with Secret `releaseguard-default-domain-tls`.
+4. HTTPRoute matches the hostname, then path. `/api` is rewritten to `/` and forwarded to `releaseguard-api-backend:8000`; `/` is forwarded to `releaseguard-ui-frontend:8080`.
+5. Frontend Nginx serves bundled React/Vite static content. Backend FastAPI serves its API; database-dependent readiness uses SQLAlchemy to run `SELECT 1` against PostgreSQL.
 6. The backend accesses PostgreSQL through its ClusterIP Service at port 5432; data persists on the 5Gi PVC across normal Pod restarts.
 7. The Gateway, frontend, backend and PostgreSQL run inside AKS; the database does not have a public endpoint.
 
@@ -268,11 +268,11 @@ To trace a version, correlate **Git commit → CI Build ID → image tag in ACR 
 |---|---|---|
 | Source code | GitHub version history and PR workflow | Verify protected branch settings in GitHub; do not assume YAML enforces them |
 | CI quality | Backend Ruff/Pytest; frontend lint/build | Demonstrate negative tests and required PR checks |
-| Image vulnerabilities | Trivy HIGH/CRITICAL report in backend and frontend CI | \`--exit-code 0\` means **not a release blocker** |
+| Image vulnerabilities | Trivy HIGH/CRITICAL report in backend and frontend CI | `--exit-code 0` means **not a release blocker** |
 | IaC misconfiguration | Trivy report in Terraform pipelines | Reporting mode, not enforcement |
 | Azure service credentials | WIF service connections | Review exact Azure RBAC grants |
 | AKS identity | Entra + Azure RBAC, local accounts disabled, OIDC | Platform CD has cluster-admin scope today |
-| Registry | ACR admin disabled; kubelet \`AcrPull\` | ACR public endpoint is a Dev trade-off |
+| Registry | ACR admin disabled; kubelet `AcrPull` | ACR public endpoint is a Dev trade-off |
 | Pod security | Non-root and restricted container settings in app charts | Validate policy enforcement and least privilege |
 | Application secrets | Sealed Secrets ciphertext and Kubernetes Secret | Recovery/rotation and encryption key backup need testing |
 | TLS | Managed certificate and Istio HTTPS Gateway | Confirm renewal state and expiry on live cluster |
@@ -287,43 +287,43 @@ To trace a version, correlate **Git commit → CI Build ID → image tag in ACR 
 ### 10.1 Cost mode / cluster lifecycle
 AKS was explicitly **stopped** after successful verification. No monitoring setup should be deployed or AKS restarted simply to study the repository.
 
-\`\`\`bash
+```bash
 az aks show -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci \
   --query '{Name:name,Power:powerState.code,Provisioning:provisioningState}' -o table
-\`\`\`
+```
 
 Start/stop only when a validation exercise requires it:
-\`\`\`bash
+```bash
 az aks start -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci
 az aks stop -g rg-devsecops-dev-ci -n aks-devsecops-dev-ci
-\`\`\`
+```
 Stopped AKS reduces node compute charges but not necessarily disk, static public IP, Load Balancer, ACR, state storage or other resource costs.
 
 ### 10.2 Read-only operational baseline (after an approved start)
-\`\`\`bash
+```bash
 kubectl get nodes -o wide
 kubectl top nodes
 kubectl get pods -A
 kubectl get deploy,statefulset,svc,pvc -n releaseguard
 kubectl get gateway,httproute -n releaseguard
 kubectl get events -n releaseguard --sort-by=.lastTimestamp
-\`\`\`
+```
 Check status, workload readiness and endpoint response. Do not mistake a committed manifest or a Ready node for successful end-to-end business functionality.
 
 ### 10.3 Failure scenarios (run only in an isolated, deliberately approved Dev exercise)
 
 | Symptom | Safe diagnosis | Typical root cause to test | Recovery check |
 |---|---|---|---|
-| \`ImagePullBackOff\` | \`kubectl describe pod\`, image URI/tag, ACR authorization | Missing tag or kubelet \`AcrPull\` | Correct image reference/permission, Pod Ready |
-| \`CrashLoopBackOff\` | \`kubectl logs --previous\`, events, config and Secret reference | Process crash/missing env/dependency | Healthy restart count and liveness |
-| Running but NotReady | Readiness endpoint, DB Service/DNS, \`kubectl describe\` | PostgreSQL unavailable | \`/ready\` succeeds and endpoints populated |
-| Deployment stalled | \`kubectl rollout status\`, resources, scheduling, probes | Wrong tag/invalid rollout | Fixed rollout or documented rollback |
-| DB Pending/PVC | \`kubectl describe pvc,pod\`, StorageClass | Provisioning / attach / capacity | PVC Bound and \`pg_isready\` success |
-| Gateway 404/502 | Gateway + HTTPRoute status, hostname and route matches | Hostname mismatch, wrong path/backend or no Ready endpoints | Public HTTPS \`/\` and \`/api/health\` succeed |
+| `ImagePullBackOff` | `kubectl describe pod`, image URI/tag, ACR authorization | Missing tag or kubelet `AcrPull` | Correct image reference/permission, Pod Ready |
+| `CrashLoopBackOff` | `kubectl logs --previous`, events, config and Secret reference | Process crash/missing env/dependency | Healthy restart count and liveness |
+| Running but NotReady | Readiness endpoint, DB Service/DNS, `kubectl describe` | PostgreSQL unavailable | `/ready` succeeds and endpoints populated |
+| Deployment stalled | `kubectl rollout status`, resources, scheduling, probes | Wrong tag/invalid rollout | Fixed rollout or documented rollback |
+| DB Pending/PVC | `kubectl describe pvc,pod`, StorageClass | Provisioning / attach / capacity | PVC Bound and `pg_isready` success |
+| Gateway 404/502 | Gateway + HTTPRoute status, hostname and route matches | Hostname mismatch, wrong path/backend or no Ready endpoints | Public HTTPS `/` and `/api/health` succeed |
 | Terraform unwanted replacement | Inspect plan resource addresses and changes | Provider input drift or changed CIDRs | Reject approval and correct inputs |
 | WIF / RBAC forbidden | Pipeline logs, federated subject/audience, role assignments | Identity trust or insufficient scoped role | Authorized dry-run succeeds |
 
-**Rollback procedure is a *manual, not-yet-demonstrated runbook***: identify the last healthy Helm revision with \`helm history <release> -n releaseguard\`, select a known-good revision, use \`helm rollback <release> <revision> -n releaseguard --wait\` only after approval, validate rollout and smoke tests, and record incident timeline. The existing deployment pipelines are not claimed to auto-rollback. Prefer orchestrating controlled remediation through an approved CD workflow; avoid undocumented local mutations.
+**Rollback procedure is a *manual, not-yet-demonstrated runbook***: identify the last healthy Helm revision with `helm history <release> -n releaseguard`, select a known-good revision, use `helm rollback <release> <revision> -n releaseguard --wait` only after approval, validate rollout and smoke tests, and record incident timeline. The existing deployment pipelines are not claimed to auto-rollback. Prefer orchestrating controlled remediation through an approved CD workflow; avoid undocumented local mutations.
 
 ### 10.4 Incident record template
 - **Incident ID / date / impact:** affected endpoint, user impact, duration (measured, not invented).
@@ -372,7 +372,7 @@ These concise records supplement [ADR-001](adr/001-environment-strategy.md); the
 | Lead preparation decision | [PR #60](https://github.com/ambhoj10/enterprise-devsecops-azure-aks/pull/60) |
 
 ### 12.2 Operational verification supplied by project operator
-**23 December 2026, before AKS stop:** one node Ready, Kubernetes \`v1.36.6\`; \`kubectl top nodes\` showed CPU 432m (11%) / memory 2261Mi (19%). Runtime listing included two Istio control-plane Pods, two public gateway Pods, running backend/frontend, PostgreSQL and Sealed Secrets controller. Monitoring checks returned \`addonProfiles.omsagent.enabled=false\`, empty workspace/DCR/DCRA listings and \`Azure Monitor agent pods removed\`. Terraform cleanup pipeline apply reported success. Operator later confirmed AKS stopped.
+**23 December 2026, before AKS stop:** one node Ready, Kubernetes `v1.36.6`; `kubectl top nodes` showed CPU 432m (11%) / memory 2261Mi (19%). Runtime listing included two Istio control-plane Pods, two public gateway Pods, running backend/frontend, PostgreSQL and Sealed Secrets controller. Monitoring checks returned `addonProfiles.omsagent.enabled=false`, empty workspace/DCR/DCRA listings and `Azure Monitor agent pods removed`. Terraform cleanup pipeline apply reported success. Operator later confirmed AKS stopped.
 
 **Proof quality:** these are chat-supplied observations, not independently persisted run logs. Before presenting to an interviewer, capture **sanitized** run IDs and screenshots/command logs in a dedicated evidence section or approved artifact store. Never commit secrets, auth tokens, kubeconfigs or sensitive Terraform saved-plan binaries.
 
@@ -400,7 +400,7 @@ These concise records supplement [ADR-001](adr/001-environment-strategy.md); the
 6. **Leadership:** template reuse, least-privilege recommendations, change approvals, security policy exceptions, DORA measurement design, cost/HA/DR trade-offs.
 7. **Final security-hardening phase:** validate identified gaps, re-check acceptance criteria. Monitoring remains paused until explicitly resumed.
 
-**Local Git convention:** feature branch → PR → merge remote → \`git switch main\` → \`git pull --ff-only origin main\`. **Terraform infrastructure:** no local \`apply\`, no ad-hoc portal provisioning; Azure DevOps WIF + approved pipeline only. AKS remains stopped for cost savings unless a scheduled exercise explicitly requires it.
+**Local Git convention:** feature branch → PR → merge remote → `git switch main` → `git pull --ff-only origin main`. **Terraform infrastructure:** no local `apply`, no ad-hoc portal provisioning; Azure DevOps WIF + approved pipeline only. AKS remains stopped for cost savings unless a scheduled exercise explicitly requires it.
 
 ## 14. Maintenance and document ownership
 
