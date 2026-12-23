@@ -1,0 +1,32 @@
+
+# ReleaseGuard Dev - Public HTTPS Gateway
+# Existing private Gateway remains unchanged.
+
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: releaseguard-public-gateway
+  namespace: releaseguard
+spec:
+  gatewayClassName: approuting-istio
+
+  infrastructure:
+    annotations:
+      service.beta.kubernetes.io/azure-pip-name: "pip-releaseguard-dev-ingress"
+      service.beta.kubernetes.io/azure-load-balancer-resource-group: "rg-devsecops-dev-ci"
+
+  listeners:
+    - name: https
+      hostname: releaseguard.6b2b271c33a272000100608b.centralindia.aksapp.io
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: releaseguard-default-domain-tls
+
+      allowedRoutes:
+        namespaces:
+          from: Same
+
