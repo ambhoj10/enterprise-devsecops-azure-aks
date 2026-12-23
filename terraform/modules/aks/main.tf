@@ -89,16 +89,6 @@ resource "azurerm_kubernetes_cluster" "this" {
     }
   }
 
-  # Enable AKS Container Insights using the existing
-  # Log Analytics Workspace and managed identity.
-  dynamic "oms_agent" {
-    for_each = var.log_analytics_workspace_id != null ? [1] : []
-
-    content {
-      log_analytics_workspace_id      = var.log_analytics_workspace_id
-      msi_auth_for_monitoring_enabled = true
-    }
-  }
 
   # Gateway API and Application Routing are managed by AzAPI.
   # Prevent AzureRM from reverting these settings during AKS updates.

@@ -84,8 +84,6 @@ module "aks" {
 
   # Enable Azure Key Vault Secrets Store CSI Driver
   enable_key_vault_csi = true
-  # Enable AKS Container Insights
-  log_analytics_workspace_id = module.monitoring.log_analytics_workspace_id
 
   # Ensure subnet permissions exist before AKS creation
   depends_on = [
@@ -95,22 +93,3 @@ module "aks" {
   tags = var.tags
 }
 
-
-# Dev Monitoring - Log Analytics
-
-module "monitoring" {
-  source = "../../modules/monitoring"
-
-  name                = "law-devsecops-dev-ci"
-  location            = azurerm_resource_group.dev.location
-  resource_group_name = azurerm_resource_group.dev.name
-
-  tags = var.tags
-}
-resource "azurerm_monitor_data_collection_rule_association" "aks_container_insights" {
-  name                    = "dcra-aks-devsecops-dev-ci"
-  target_resource_id      = module.aks.id
-  data_collection_rule_id = module.monitoring.container_insights_dcr_id
-
-  description = "Associates AKS Dev with Container Insights DCR"
-}
