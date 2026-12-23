@@ -84,6 +84,8 @@ module "aks" {
 
   # Enable Azure Key Vault Secrets Store CSI Driver
   enable_key_vault_csi = true
+  # Enable AKS Container Insights
+  log_analytics_workspace_id = module.monitoring.log_analytics_workspace_id
 
   # Ensure subnet permissions exist before AKS creation
   depends_on = [

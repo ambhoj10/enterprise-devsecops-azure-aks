@@ -71,3 +71,9 @@ variable "enable_key_vault_csi" {
   type        = bool
   default     = false
 }
+
+variable "log_analytics_workspace_id" {
+  description = "Log Analytics workspace ID for AKS Container Insights"
+  type        = string
+  default     = null
+}
