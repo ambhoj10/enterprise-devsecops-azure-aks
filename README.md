@@ -13,7 +13,7 @@ A hands-on, evidence-driven Azure DevSecOps reference project designed to prepar
 
 | Area | Actual implementation |
 |---|---|
-| Source | GitHub feature branches, pull requests and \`main\` |
+| Source | GitHub feature branches, pull requests and `main` |
 | CI/CD | Azure DevOps YAML, WIF service connections, hosted agents, approval environments |
 | IaC | Terraform with Azure Blob remote state and reusable modules |
 | Azure | Dev VNet, restricted-public AKS, ACR, Key Vault, identities, static public ingress IP |
@@ -28,14 +28,14 @@ A hands-on, evidence-driven Azure DevSecOps reference project designed to prepar
 
 ## Repository layout
 
-- \`app/backend/\` — FastAPI, tests and Dockerfile.
-- \`app/frontend/\` — React/Vite, Nginx and Dockerfile.
-- \`terraform/bootstrap/\` — remote-state foundation and Azure budget.
-- \`terraform/environments/dev/\` — Dev resource composition, RBAC and gateway setup.
-- \`terraform/modules/\` — networking, AKS, ACR and Key Vault.
-- \`pipelines/\` — Terraform, CI, platform CD and application CD.
-- \`helm/\` — backend, frontend, database and Sealed Secrets configuration.
-- \`kubernetes/gateway/\` — Gateway API / TLS resources.
-- \`docs/\` — implementation, interview, architecture, ADR and exception records.
+- `app/backend/` — FastAPI, tests and Dockerfile.
+- `app/frontend/` — React/Vite, Nginx and Dockerfile.
+- `terraform/bootstrap/` — remote-state foundation and Azure budget.
+- `terraform/environments/dev/` — Dev resource composition, RBAC and gateway setup.
+- `terraform/modules/` — networking, AKS, ACR and Key Vault.
+- `pipelines/` — Terraform, CI, platform CD and application CD.
+- `helm/` — backend, frontend, database and Sealed Secrets configuration.
+- `kubernetes/gateway/` — Gateway API / TLS resources.
+- `docs/` — implementation, interview, architecture, ADR and exception records.
 
-**Implementation policy:** GitHub PR → merge → local \`main\` sync; Terraform changes only through approved Azure DevOps WIF workflows; no unnecessary manual infrastructure changes. Monitoring stays on hold unless explicitly reprioritized.
+**Implementation policy:** GitHub PR → merge → local `main` sync; Terraform changes only through approved Azure DevOps WIF workflows; no unnecessary manual infrastructure changes. Monitoring stays on hold unless explicitly reprioritized.
