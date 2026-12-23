@@ -164,6 +164,45 @@ stages:
 
                 print("Gateway TLS ServiceAccount validation passed")
                 PY
+          # Validate the AKS-managed default domain certificate.
+          - task: AzureCLI@2
+            displayName: 'Validate Managed TLS Certificate'
+            inputs:
+              azureSubscription: 'sc-azure-dev-wif'
+              scriptType: bash
+              scriptLocation: inlineScript
+              workingDirectory: '$(Build.SourcesDirectory)'
+              inlineScript: |
+                set -euo pipefail
+
+                az aks command invoke \
+                  --resource-group "$(AKS_RG)" \
+                  --name "$(AKS_NAME)" \
+                  --command "kubectl apply --dry-run=server -f releaseguard-default-domain-certificate.yaml" \
+                  --file kubernetes/gateway/releaseguard-default-domain-certificate.yaml \
+                  -o json > "$(Agent.TempDirectory)/managed-tls-validation.json"
+
+                python3 - <<'PY'
+                import json
+                import os
+
+                path = os.path.join(
+                    os.environ["AGENT_TEMPDIRECTORY"],
+                    "managed-tls-validation.json"
+                )
+
+                with open(path, encoding="utf-8") as f:
+                    result = json.load(f)
+
+                print(result.get("logs", ""))
+
+                if result.get("exitCode") != 0:
+                    raise SystemExit(
+                        "Managed TLS certificate validation failed"
+                    )
+
+                print("Managed TLS certificate validation passed")
+                PY
 
   - stage: Deploy
     displayName: 'Deploy AKS Platform'
@@ -353,4 +392,53 @@ stages:
                           )
 
                       print("Gateway TLS ServiceAccount deployed")
+                      PY
+                # Deploy the AKS-managed default domain certificate.
+                - task: AzureCLI@2
+                  displayName: 'Deploy Managed TLS Certificate'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    workingDirectory: '$(Build.SourcesDirectory)'
+                    inlineScript: |
+                      set -euo pipefail
+
+                      STATE=$(az aks show \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --query powerState.code -o tsv)
+
+                      if [ "$STATE" != "Running" ]; then
+                        echo "AKS must be running. Current: $STATE"
+                        exit 1
+                      fi
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "kubectl apply -f releaseguard-default-domain-certificate.yaml && kubectl get defaultdomaincertificate releaseguard-default-domain-cert -n releaseguard" \
+                        --file kubernetes/gateway/releaseguard-default-domain-certificate.yaml \
+                        -o json > "$(Agent.TempDirectory)/managed-tls-deploy.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "managed-tls-deploy.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit(
+                              "Managed TLS certificate deployment failed"
+                          )
+
+                      print("Managed TLS certificate resource deployed")
                       PY
