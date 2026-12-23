@@ -107,3 +107,10 @@ module "monitoring" {
 
   tags = var.tags
 }
+resource "azurerm_monitor_data_collection_rule_association" "aks_container_insights" {
+  name                    = "dcra-aks-devsecops-dev-ci"
+  target_resource_id      = module.aks.id
+  data_collection_rule_id = module.monitoring.container_insights_dcr_id
+
+  description = "Associates AKS Dev with Container Insights DCR"
+}
