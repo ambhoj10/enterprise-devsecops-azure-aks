@@ -1,5 +1,7 @@
 # Enterprise DevSecOps — Interview Guide
 
+**Architecture companion:** [Enterprise DevSecOps Architecture & Operations Handbook](architecture-operations-handbook.md). Consult that for diagrams, exact resource names, source paths, release flows, operational evidence and current limitations; use this guide for questions and scenario answers.
+
 **Version 0.5 | Lead DevSecOps Engineer preparation | Current status: 23 December 2026**
 
 Use these as interview talking points, not memorized scripts. Structure answers as **decision → implementation → evidence → limitation / trade-off**. This is a personal Azure DevSecOps lab, **not employment production experience**. The Dev AKS infrastructure, backend/frontend pipelines, ACR integration, Helm-based application delivery and public ingress have been implemented and checked. Security gate enforcement and controlled recovery scenarios are next. Azure Monitor was removed, self-hosted monitoring is paused, and Prod is not deployed. Earlier phase Q&A below records what was true at that phase; use this current snapshot when answering today.
