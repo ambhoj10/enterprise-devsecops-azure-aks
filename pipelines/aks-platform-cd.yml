@@ -13,6 +13,7 @@ parameters:
     values:
       - validate
       - deploy
+      - cleanup-private-gateway
 
 pool:
   vmImage: ubuntu-24.04
@@ -86,44 +87,6 @@ stages:
                   --name "$(AKS_NAME)" \
                   --query "{name:name,state:powerState.code}" \
                   -o table
-
-          # Validate the existing private Gateway API manifest.
-          - task: AzureCLI@2
-            displayName: 'Validate Gateway API Manifest'
-            inputs:
-              azureSubscription: 'sc-azure-dev-wif'
-              scriptType: bash
-              scriptLocation: inlineScript
-              workingDirectory: '$(Build.SourcesDirectory)'
-              inlineScript: |
-                set -euo pipefail
-
-                az aks command invoke \
-                  --resource-group "$(AKS_RG)" \
-                  --name "$(AKS_NAME)" \
-                  --command "kubectl apply --dry-run=server -f releaseguard-dev.yaml" \
-                  --file kubernetes/gateway/releaseguard-dev.yaml \
-                  -o json > "$(Agent.TempDirectory)/gateway-validation.json"
-
-                python3 - <<'PY'
-                import json
-                import os
-
-                path = os.path.join(
-                    os.environ["AGENT_TEMPDIRECTORY"],
-                    "gateway-validation.json"
-                )
-
-                with open(path, encoding="utf-8") as f:
-                    result = json.load(f)
-
-                print(result.get("logs", ""))
-
-                if result.get("exitCode") != 0:
-                    raise SystemExit("Gateway API validation failed")
-
-                print("Gateway API manifest validation passed")
-                PY
 
           # Validate the Gateway TLS Workload Identity ServiceAccount.
           - task: AzureCLI@2
@@ -332,56 +295,6 @@ stages:
                       print("Controller deployment verified")
                       PY
 
-                # Preserve and deploy the existing private Gateway.
-                - task: AzureCLI@2
-                  displayName: 'Deploy ReleaseGuard Gateway API'
-                  inputs:
-                    azureSubscription: 'sc-azure-dev-wif'
-                    scriptType: bash
-                    scriptLocation: inlineScript
-                    workingDirectory: '$(Build.SourcesDirectory)'
-                    inlineScript: |
-                      set -euo pipefail
-
-                      STATE=$(az aks show \
-                        -g "$(AKS_RG)" \
-                        -n "$(AKS_NAME)" \
-                        --query powerState.code -o tsv)
-
-                      if [ "$STATE" != "Running" ]; then
-                        echo "AKS must be running. Current: $STATE"
-                        exit 1
-                      fi
-
-                      az aks command invoke \
-                        -g "$(AKS_RG)" \
-                        -n "$(AKS_NAME)" \
-                        --command "kubectl apply -f releaseguard-dev.yaml && kubectl get gateway releaseguard-gateway -n releaseguard && kubectl get httproute releaseguard-route -n releaseguard" \
-                        --file kubernetes/gateway/releaseguard-dev.yaml \
-                        -o json > "$(Agent.TempDirectory)/gateway-deploy.json"
-
-                      python3 - <<'PY'
-                      import json
-                      import os
-
-                      path = os.path.join(
-                          os.environ["AGENT_TEMPDIRECTORY"],
-                          "gateway-deploy.json"
-                      )
-
-                      with open(path, encoding="utf-8") as f:
-                          result = json.load(f)
-
-                      print(result.get("logs", ""))
-
-                      if result.get("exitCode") != 0:
-                          raise SystemExit(
-                              "Gateway API deployment failed"
-                          )
-
-                      print("Gateway API manifests applied successfully")
-                      PY
-
                 # Deploy the Gateway TLS ServiceAccount.
                 - task: AzureCLI@2
                   displayName: 'Deploy Gateway TLS ServiceAccount'
@@ -482,7 +395,6 @@ stages:
                       PY
 
                 # Deploy public HTTPS Gateway and HTTPRoute.
-                # Preserve the existing private Gateway.
                 - task: AzureCLI@2
                   displayName: 'Deploy Public HTTPS Gateway'
                   inputs:
@@ -531,4 +443,63 @@ stages:
                           )
 
                       print("Public HTTPS Gateway resources applied")
+                      PY
+
+  # One-time cleanup of the retired private Istio Gateway.
+  - stage: CleanupPrivateGateway
+    displayName: 'Cleanup Private Gateway'
+    dependsOn: Validate
+    condition: |
+      and(
+        succeeded(),
+        eq('${{ parameters.action }}', 'cleanup-private-gateway'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main'),
+        eq(variables['Build.Reason'], 'Manual')
+      )
+    jobs:
+      - deployment: RemovePrivateGateway
+        displayName: 'Remove Retired Private Gateway'
+        environment: aks-dev-platform
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+                  clean: true
+
+                - task: AzureCLI@2
+                  displayName: 'Delete Private Gateway and HTTPRoute'
+                  inputs:
+                    azureSubscription: 'sc-azure-dev-wif'
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+
+                      az aks command invoke \
+                        -g "$(AKS_RG)" \
+                        -n "$(AKS_NAME)" \
+                        --command "kubectl get gateway releaseguard-public-gateway -n releaseguard && kubectl get httproute releaseguard-public-route -n releaseguard && kubectl delete httproute releaseguard-route -n releaseguard --ignore-not-found && kubectl delete gateway releaseguard-gateway -n releaseguard --ignore-not-found && kubectl get gateway releaseguard-public-gateway -n releaseguard && kubectl get httproute releaseguard-public-route -n releaseguard" \
+                        -o json > "$(Agent.TempDirectory)/gateway-cleanup.json"
+
+                      python3 - <<'PY'
+                      import json
+                      import os
+
+                      path = os.path.join(
+                          os.environ["AGENT_TEMPDIRECTORY"],
+                          "gateway-cleanup.json"
+                      )
+
+                      with open(path, encoding="utf-8") as f:
+                          result = json.load(f)
+
+                      print(result.get("logs", ""))
+
+                      if result.get("exitCode") != 0:
+                          raise SystemExit(
+                              "Private Gateway cleanup failed"
+                          )
+
+                      print("Private Gateway cleanup completed")
                       PY
