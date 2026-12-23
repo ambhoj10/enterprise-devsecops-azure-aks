@@ -5,8 +5,8 @@
 # Keep NGINX disabled and Istio Gateway API enabled.
 
 resource "azapi_update_resource" "aks_gateway_api" {
-  type        = "Microsoft.ContainerService/managedClusters@2026-03-01"
   resource_id = module.aks.id
+  type        = "Microsoft.ContainerService/managedClusters@2026-03-02-preview"
 
   body = {
     properties = {
