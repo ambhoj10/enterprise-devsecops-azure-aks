@@ -313,4 +313,4 @@ trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
 - Helm upgrade options: https://helm.sh/docs/helm/helm_upgrade/
 - Helm rollback: https://helm.sh/docs/helm/helm_rollback/
 
-*Prepared for interview revision. No GitHub repository changes were made.*
+*Prepared for interview revision. Production architecture examples are proposals, not claims of completed deployment.*
