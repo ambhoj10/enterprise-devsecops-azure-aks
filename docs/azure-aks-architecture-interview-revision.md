@@ -512,6 +512,136 @@ kubectl get nodes --show-labels
 **Spoken answer:** "I would build and scan an artifact once, then promote the same identified image through approved environments instead of rebuilding different binaries. Deployment configuration would be environment-specific, with isolated credentials, state and scoped service connections. I would use readiness-aware rollout, smoke testing, branch protections and a documented rollback plan. For our project, Dev is the implementation focus and Production remains an architecture target."
 
 
+
+## Comprehensive mock interview — all 15 evaluated scenarios
+
+These scenarios correspond to the completed 15-question mock, with condensed wording and model answers rather than verbatim transcripts. Original scores are included to prioritize revision.
+
+**M1. Node subnet capacity: 45 expected nodes, eight surge nodes, ten spare IPs; can /26 work? (Score: 9/10)**
+
+**Spoken answer:** "The design requires 63 usable node addresses. Azure reserves five addresses in each subnet, so /26 offers only 59 usable IPs and cannot support this peak requirement. A /25 has 123 usable IPs and meets the stated target. I would also validate other subnet consumers and future growth before changing Terraform."
+
+```text
+45 + 8 + 10 = 63 required
+/26: 64 - 5 = 59  (insufficient)
+/25: 128 - 5 = 123 (sufficient)
+```
+
+**M2. HTTPRoute /api returns 503 because backendRefs points to the wrong Service. What do you do? (Score: 8/10)**
+
+**Spoken answer:** "I would check the HTTPRoute backendRefs against the real backend Service name and port. I would inspect the route's Accepted and ResolvedRefs conditions, since a broken reference can prevent routing even if the backend Pods are healthy. I would correct the Helm-managed route and retest the public /api path. I would also verify that Service endpoints are Ready."
+
+```bash
+kubectl describe httproute <route>
+kubectl get svc <backend-service> -o yaml
+```
+
+**M3. An Azure DevOps Microsoft-hosted agent authenticates with WIF but cannot reach a private AKS API. Diagnose. (Score: 9/10)**
+
+**Spoken answer:** "WIF proves the deployment identity but does not create a private network path. A Microsoft-hosted agent normally cannot directly reach a private-only AKS API unless connectivity is explicitly provided. I would use a VNet-connected self-hosted agent or appropriately network-integrated Managed DevOps Pool, with correct private DNS and routing. I would verify TCP 443 access and then Kubernetes authorization."
+
+**M4. The pipeline pushes a new image to ACR, but AKS returns ImagePullBackOff. Why? (Score: 9/10)**
+
+**Spoken answer:** "The pipeline's WIF principal pushes the image, while AKS pulls through its kubelet identity. I would check the image reference, Pod events and the current kubelet identity's ACR permissions. I would assign the correct least-privilege pull role if missing, using AcrPull for a standard RBAC registry or the applicable repository role for ABAC-enabled ACR. I would then recreate or retry the affected Pod and verify the pull."
+
+**M5. An engineer has Azure Contributor but kubectl delete pod reports Forbidden. Why? (Score: 8/10)**
+
+**Spoken answer:** "Azure Contributor authorizes Azure resource actions but does not automatically grant Kubernetes Pod deletion permissions. I would check whether the cluster uses Kubernetes RBAC or AKS Azure RBAC for Kubernetes authorization. With Kubernetes RBAC I would grant only the needed verb and resource in the target namespace using Role and RoleBinding. I would verify the user can perform the intended operation and no more."
+
+```bash
+kubectl auth can-i delete pods -n production
+```
+
+**M6. AKS Workload Identity breaks after the namespace or ServiceAccount changes; AADSTS70021 is returned. (Score: 7/10)**
+
+**Spoken answer:** "The projected OIDC token's subject no longer matches the Entra federated credential. I would check issuer, subject and audience, then update the subject to reflect the actual namespace and ServiceAccount. I would verify the ServiceAccount client-id annotation, Pod identity label and serviceAccountName. Increasing Key Vault RBAC would not fix the failed federation exchange."
+
+**M7. HPA creates replicas but Pods remain Pending despite an active Cluster Autoscaler. (Score: 9/10)**
+
+**Spoken answer:** "HPA increases desired replicas, but the scheduler still needs nodes satisfying the Pod's placement and resource requirements. A hard nodeSelector mismatch or taint constraint can leave Pods Pending even when autoscaling is enabled. I would check events, matching node labels, taints, requests and node-pool maxima. I would fix the scheduling configuration instead of blindly increasing capacity."
+
+**M8. During AKS node upgrade a PDB uses minAvailable 3; only three of four desired replicas are Ready. Can it drain? (Score: 7/10)**
+
+**Spoken answer:** "If only three Pods are Ready and minAvailable is three, the PDB allows zero voluntary disruptions. The upgrade drain must wait until enough additional healthy application capacity is available. I would investigate the NotReady Pod, safely restore or add a Ready replica, and confirm disruptionsAllowed before resuming. I would avoid a forced drain that can breach the availability floor."
+
+**M9. New Helm deployment produces CrashLoopBackOff with exit code 1. What is your response? (Score: 8/10)**
+
+**Spoken answer:** "I would examine Pod events, container last state and previous logs for the failed process. Exit code 1 often points to an application startup failure such as invalid environment configuration or dependency issues, though logs are required to confirm. I would roll back the faulty release if users are affected, verify service recovery and correct the source configuration. I would then redeploy through the normal approval process."
+
+```bash
+kubectl describe pod <pod>
+kubectl logs <pod> --previous
+helm rollback <release> <revision> --wait
+```
+
+**M10. A FastAPI container is OOMKilled at a 512Mi limit. How do you respond? (Score: 8/10)**
+
+**Spoken answer:** "OOMKilled indicates the container exceeded available memory, commonly its configured limit. I would inspect the termination reason, memory requests and limits, and whether application behavior or a leak explains the increase. Requests influence placement; limits constrain runtime memory, so increasing requests alone does not necessarily prevent OOMKilled. I would size the workload responsibly and validate node capacity before a Helm change."
+
+**M11. Production Terraform uses a Production WIF connection but accidentally reads Dev remote state. What is the safe action? (Score: 7/10)**
+
+**Spoken answer:** "I would block apply immediately because the unexpected plan is not trustworthy. WIF authenticates the Azure principal, while Terraform's backend storage account, container and key determine which state is loaded. I would correct the Production backend, run init -reconfigure and generate a new reviewed plan without migrating Dev state. I would enforce state-container RBAC isolation, branch protections and independent Production approval."
+
+**M12. Design system, app and compute-intensive AKS node pools that tolerate zone failure. (Score: 8/10)**
+
+**Spoken answer:** "I would separate critical system Pods, general application Pods and CPU-intensive workers into appropriate node pools. Node labels and required affinity direct scheduling, while taints and tolerations strengthen isolation. I would spread replicas across available zones and verify that surviving zones have enough capacity. HPA and per-pool Cluster Autoscaler limits would handle application demand without uncontrolled cost."
+
+**M13. Frontend and backend Pods run on different Azure CNI Overlay nodes; Service DNS calls time out. (Score: 8/10)**
+
+**Spoken answer:** "Azure CNI Overlay assigns Pods separate overlay addresses while nodes retain VNet addresses. CoreDNS resolves the backend Service name to a ClusterIP, and the Service forwards to eligible backend endpoints. I would test DNS resolution, the ClusterIP and a ready Pod IP separately. I would then check Service selectors, EndpointSlices, ports, NetworkPolicies and relevant Azure rules to isolate the failure."
+
+**M14. Three replicas, maxUnavailable 1 and maxSurge 1, replacement takes 90 seconds; business needs three healthy. (Score: 6/10)**
+
+**Spoken answer:** "maxUnavailable one permits availability to fall to two replicas, and maxSurge one allows up to four total Pods during the update. I would use maxUnavailable zero and maxSurge one where capacity permits, keeping all three Ready replicas during a healthy rollout. I would configure realistic readiness and startup probes and a suitable timeout. I would deploy with a version-appropriate Helm rollback-on-failure option and verify the application after release."
+
+**M15. Security scan finds two Critical and five High vulnerabilities; product team requests urgent Production deployment. (Score: 9/10)**
+
+**Spoken answer:** "I would block the release by default because the artifact violates the security gate. I would validate findings with security and development teams and prioritize remediation and rescan. If a genuinely urgent business need warrants an exception, it must be narrow, time-bound, documented and approved by authorized risk owners with compensating controls. I would not permanently disable the gate or bypass the Production approval process."
+
+## Focused retest — all four evaluated scenarios
+
+These four cases were retested after the comprehensive mock. Scores reflect the actual focused-retake evaluation.
+
+**R1. Helm upgrade of a four-replica Deployment times out: maxUnavailable 0, maxSurge 2; old Pods healthy. (Retest: 6/10)**
+
+**Spoken answer:** "maxUnavailable zero requires the rollout controller to preserve four available replicas during an otherwise healthy rollout, while maxSurge two allows up to six total Pods. The new Pods never became Ready, so the Helm wait timeout expired without completing the upgrade. I would inspect Pod events, previous logs and Helm history, then roll back to the prior good revision if required. For future releases, I would enable automatic rollback with Helm 3 --atomic or Helm 4 --rollback-on-failure, with an appropriate timeout."
+
+```bash
+helm history releaseguard-backend
+# Helm 3:
+helm upgrade releaseguard-backend ./helm/backend --atomic --wait --timeout 5m
+```
+
+**R2. Five desired replicas, four Ready, PDB minAvailable 4 and two AKS upgrade surge nodes. (Retest: 7/10)**
+
+**Spoken answer:** "The PDB allows zero voluntary disruptions because the four healthy Pods already equal minAvailable. Node pool maxSurge creates temporary nodes, not additional healthy application Pods. I would restore the unhealthy replica or, if the workload supports it, temporarily scale desired replicas to six and wait for a fifth healthy Pod. I would check disruptionsAllowed before restarting the drain and would not force eviction below the protected floor."
+
+```bash
+kubectl get pdb <name> -o jsonpath='{.status.disruptionsAllowed}'
+kubectl scale deployment/<name> --replicas=6
+```
+
+**R3. Production FastAPI ServiceAccount renamed from backend-sa to api-sa; Entra still has old subject. (Retest: 7/10)**
+
+**Spoken answer:** "The subject no longer matches the service account identified in the AKS OIDC token, so Entra rejects the federation exchange with AADSTS70021. I would configure subject system:serviceaccount:production:api-sa and verify the issuer and api://AzureADTokenExchange audience. I would confirm the ServiceAccount has the correct azure.workload.identity/client-id annotation and the Pod template has its use label and serviceAccountName. Key Vault permissions are not the initial failure."
+
+```text
+Issuer   = actual AKS OIDC issuer URL
+Subject  = system:serviceaccount:production:api-sa
+Audience = api://AzureADTokenExchange
+```
+
+**R4. Production WIF has Dev state-container access and plans unintended deletion. (Retest: 7/10)**
+
+**Spoken answer:** "I would stop the apply and investigate the unexpected deletions before approving anything. Production WIF succeeded because the principal was valid and had broad Dev-container permissions, but Terraform backend selection was still incorrectly configured. I would change the backend to the Production container and key, run terraform init -reconfigure, and create a new reviewed plan. I would prevent recurrence using state-container-scoped permissions, pre-plan backend checks and independent Production approvals."
+
+```bash
+terraform init -reconfigure
+terraform plan -out=tfplan
+terraform show tfplan
+```
+
+
 ## One-page command recall sheet
 
 | Problem | First useful commands or checks |
