@@ -276,6 +276,372 @@ terraform show tfplan
 trivy image --severity HIGH,CRITICAL --exit-code 1 "$IMAGE"
 ```
 
+
+## Comprehensive expansion — additional questions from all eight topic batches
+
+These extend the original 36 questions. They are deliberately distinct from the mock-interview scenarios recorded later in this guide. These are concept-faithful study questions, not a claim that every sentence was spoken verbatim in an earlier session.
+
+### Batch 1 extension — Azure network architecture and address planning
+
+**Q37. What is the difference between an Azure VNet, subnet, NSG and route table?**
+
+**Spoken answer:** "A VNet provides a private address space, and subnets divide that space for workloads with different requirements. NSGs filter permitted inbound and outbound flows, while route tables influence the next hop for packets. I would use subnet separation, least-privilege network rules and validated routes to reduce unnecessary exposure. Terraform would own these resources so Dev and Prod remain reproducible."
+
+**Q38. How do NSGs and Azure Firewall differ?**
+
+**Spoken answer:** "NSGs are distributed network security controls that filter traffic at subnet or network-interface scope. Azure Firewall is a managed centralized firewall service offering broader inspection and policy capabilities. I would choose based on segmentation, outbound control, inspection and compliance requirements rather than deploying every component by default. I would validate rule precedence and routing before changing production traffic."
+
+**Q39. How would you design AKS outbound connectivity through NAT Gateway versus a firewall?**
+
+**Spoken answer:** "NAT Gateway offers scalable outbound SNAT with predictable public IP addresses but is not a layer-seven security inspection platform. A firewall or network virtual appliance can enforce centralized egress policies when required, provided the cluster routing is designed accordingly. I would assess outbound dependency allowlists, cost, availability and troubleshooting complexity. The Terraform configuration must match the AKS outbound type and networking design."
+
+**Q40. What is the difference between public and private AKS API access?**
+
+**Spoken answer:** "A public AKS API endpoint can be restricted using authorized IP ranges, while a private cluster exposes its API over private networking. Both choices are separate from whether application traffic uses a public ingress endpoint. Private clusters require deployment agents to resolve and reach the private API from connected networks. I would select the option based on security requirements and operational connectivity."
+
+**Q41. What do Azure's five reserved subnet addresses mean for an AKS node pool?**
+
+**Spoken answer:** "Azure reserves five IPv4 addresses per subnet, so all nominal subnet addresses cannot be used by nodes. I calculate usable addresses as total addresses minus five and include peak cluster capacity, upgrade surge and other consumers. For Azure CNI Overlay, Pod IPs come from a separate range, so the node subnet primarily needs node and related infrastructure addresses. I would validate the plan before approving a Terraform change."
+
+**Q42. Which IP address ranges must be considered when planning Azure CNI Overlay?**
+
+**Spoken answer:** "I would review the AKS node subnet, Pod CIDR, Kubernetes Service CIDR and DNS Service IP. I would also check peered VNets, VPN, ExpressRoute and on-premises networks for overlaps. Node IP consumption and Pod IP allocation follow different rules under Overlay. I would plan for scale and avoid ranges that could create future routing conflicts."
+
+### Batch 2 extension — AKS cluster, scheduling and workload architecture
+
+**Q43. What are the roles of a Pod, ReplicaSet and Deployment?**
+
+**Spoken answer:** "A Pod is the smallest schedulable workload unit and can contain one or more tightly coupled containers. A ReplicaSet maintains a specified number of matching Pods, while a Deployment manages ReplicaSets and declarative application updates. I would use Deployments for stateless application components and validate readiness during updates. Persistent data requires a separate storage design."
+
+**Q44. When do you use StatefulSet instead of Deployment?**
+
+**Spoken answer:** "A StatefulSet is useful for applications requiring stable Pod identities or ordered lifecycle and persistent volumes. A Deployment is better suited to stateless interchangeable replicas. In our example, PostgreSQL deployed inside Kubernetes needs persistent storage and stable data handling, unlike the stateless FastAPI frontend/backend components. I would ensure backup and recovery requirements are designed separately from the controller choice."
+
+**Q45. What happens when a worker node becomes NotReady?**
+
+**Spoken answer:** "Kubernetes marks the node unhealthy and may eventually evict or replace eligible workloads according to its controllers and toleration settings. The effect on users depends on replica placement, available capacity and readiness. I would inspect node conditions and Pod scheduling while avoiding disruptive manual changes. A multi-node, multi-zone design reduces single-node failure impact but still needs enough healthy capacity."
+
+**Q46. How do labels, nodeSelector, affinity and taints/tolerations differ?**
+
+**Spoken answer:** "Labels classify nodes and Pods, and nodeSelector is a simple hard rule that selects matching nodes. Node affinity offers more expressive required or preferred placement rules. Taints repel Pods that lack matching tolerations; tolerations alone do not force a Pod onto the tainted node. I would combine node placement and taints when isolating CPU-intensive workloads."
+
+```yaml
+nodeSelector: {workload: compute}
+tolerations:
+  - key: workload
+    operator: Equal
+    value: compute
+    effect: NoSchedule
+```
+
+**Q47. What is the difference between requests and limits?**
+
+**Spoken answer:** "CPU and memory requests are primarily used by the scheduler to find a suitable node. Limits constrain runtime consumption, and exceeding a memory limit can lead to OOMKilled. If requests are too low, a node may become overcommitted; if they are too high, scheduling and cost can suffer. I would size them from actual application characteristics and validate before production rollout."
+
+**Q48. How do topology spread constraints improve zone resilience?**
+
+**Spoken answer:** "Topology spread constraints control how matching Pods are distributed across eligible failure domains, such as Availability Zones. They help avoid concentrating all replicas on one zone even when the worker pool spans multiple zones. I would use appropriate maxSkew and scheduling behavior and check that each zone has capacity. Multi-zone scheduling improves resilience but cannot alone guarantee uninterrupted service after an entire zone fails."
+
+### Batch 3 extension — Kubernetes services, DNS and connectivity
+
+**Q49. What is the FQDN for a Kubernetes Service in another namespace?**
+
+**Spoken answer:** "Within one namespace, a short Service name normally resolves using the Pod's DNS search path. Across namespaces, I would call the Service using its namespace-qualified name, such as backend.production.svc.cluster.local. I would confirm DNS resolution from the calling Pod and verify the destination port. A browser outside the cluster cannot use this internal cluster DNS name directly."
+
+```bash
+nslookup backend.production.svc.cluster.local
+```
+
+**Q50. What is the difference between a Service port and targetPort?**
+
+**Spoken answer:** "A Service port is the port clients connect to on the Service. targetPort identifies the listening port on the selected Pods. A mismatch can produce connection failures even when selectors and EndpointSlices are correct. I would compare the Service YAML with the container listener and verify access directly from a diagnostic Pod."
+
+**Q51. How can Ready Pods coexist with an empty Service EndpointSlice?**
+
+**Spoken answer:** "Pod readiness and Service selection are separate checks. If Service selectors do not match labels on the Ready Pods, no eligible endpoints are registered. I would inspect the selector, Pod labels and EndpointSlices rather than assume the application is unavailable. I would update the Git-managed Service or workload labels and retest."
+
+**Q52. What does a Kubernetes NetworkPolicy control?**
+
+**Spoken answer:** "A NetworkPolicy can restrict Pod ingress and egress for selected workloads when the installed networking implementation enforces it. Policies are namespace-scoped and can permit traffic based on namespace labels, Pod labels, ports and, for some rules, IP ranges. I would check whether the source and destination policies allow DNS and application traffic. I would test connectivity after policy changes rather than disabling security broadly."
+
+**Q53. How do you troubleshoot DNS resolution versus TCP connection problems?**
+
+**Spoken answer:** "I would first run nslookup against the Service name from a diagnostic Pod. If DNS resolves, I would test the ClusterIP and then a ready Pod IP on the intended port. This helps distinguish a DNS issue from a Service or endpoint issue, while remaining failures may indicate network policy or routing constraints. I would capture the result of each test before modifying infrastructure."
+
+**Q54. How can a public Vite frontend reach an internal FastAPI Service?**
+
+**Spoken answer:** "A static frontend running in a user's browser cannot resolve a Kubernetes ClusterIP Service name. In our architecture, browser requests use the public hostname and the Gateway's /api route, which forwards to the internal FastAPI ClusterIP Service. This keeps the backend Service unexposed directly. I would verify routing and any application path handling at the Gateway."
+
+### Batch 4 extension — Gateway API, ingress, load balancing and certificates
+
+**Q55. What is the difference between Gateway and HTTPRoute?**
+
+**Spoken answer:** "A Gateway defines listener and traffic-entry configuration, while HTTPRoute defines HTTP matching rules and backend destinations. The HTTPRoute must attach to an allowed Gateway listener and resolve its referenced Services. I would validate Gateway and route conditions before blaming backend Pods. This separation allows platform and application teams to own different configuration layers."
+
+**Q56. What do HTTPRoute Accepted and ResolvedRefs conditions indicate?**
+
+**Spoken answer:** "Accepted indicates whether a route has been accepted by a parent Gateway under its rules. ResolvedRefs indicates whether referenced objects such as backend Services can be resolved. A false ResolvedRefs condition can explain a 503 after a backend Service rename. I would inspect route status and compare backendRefs to real Service names and ports."
+
+**Q57. How do you route / to a frontend and /api to a backend?**
+
+**Spoken answer:** "I would define HTTPRoute path matches with the /api prefix targeting the backend Service and a / prefix targeting the frontend Service. I would confirm precedence and path behavior so /api requests are handled by the intended backend. Both Services remain internal ClusterIP Services. I would validate the public hostname and application endpoints after Helm deployment."
+
+**Q58. Why use a reserved static Public IP for the Gateway-facing Load Balancer?**
+
+**Spoken answer:** "A reserved static Public IP gives the application's external endpoint predictable addressing across supported service updates. It simplifies DNS records, allowlists and operational change control. In our intended design it is associated with the Azure Standard Load Balancer that fronts the managed Istio Gateway. I would provision and manage the address through Terraform."
+
+**Q59. How do readiness and Service endpoints affect Gateway traffic?**
+
+**Spoken answer:** "The Gateway ultimately directs requests to Kubernetes Services, which depend on eligible backend endpoints. A Pod that is Running but not Ready should not receive ordinary Service traffic. I would inspect readiness probes and EndpointSlices if the Gateway is healthy but the application path fails. I would not fix a backend-readiness problem by exposing Pod IPs directly."
+
+**Q60. How do you investigate HTTPS failures at the Gateway?**
+
+**Spoken answer:** "I would verify DNS and connectivity to the public endpoint, then check the Gateway HTTPS listener and the configured TLS certificate Secret. I would inspect hostname matching, certificate validity and allowed route attachment. If TLS succeeds but a path fails, I would move the investigation to HTTPRoute matching and backend references. I would separate certificate failures from backend application failures."
+
+### Batch 5 extension — identities, authorization and secrets
+
+**Q61. What are the differences between the AKS cluster managed identity and kubelet identity?**
+
+**Spoken answer:** "The AKS cluster identity is used for supported Azure infrastructure operations such as managing associated cloud resources. The kubelet identity is commonly used by worker nodes to authenticate when pulling images from ACR. I would grant the minimum Azure roles required to the correct identity rather than broadly assigning Contributor. When diagnosing ImagePullBackOff, I would inspect the actual kubelet principal."
+
+**Q62. Which identity does an Azure DevOps pipeline use after WIF authentication?**
+
+**Spoken answer:** "The pipeline obtains a federated credential token through its Azure DevOps service connection and exchanges it for Azure access under the configured Entra application or managed identity. This determines the principal for Azure RBAC checks, not which Terraform state backend or Kubernetes endpoint it reaches. I would verify the service connection, tenant, subscription and scoped role assignments. I would separately validate backend and cluster connectivity."
+
+**Q63. What is a Kubernetes Role versus ClusterRole?**
+
+**Spoken answer:** "A Role defines permissions within one namespace, while a ClusterRole can define permissions for cluster-scoped resources or reusable rules. RoleBindings grant permissions within a namespace, while ClusterRoleBindings can grant across the cluster. For an engineer who only needs Pod inspection in production, I would prefer a namespace-scoped binding. I would verify effective permissions with kubectl auth can-i."
+
+```bash
+kubectl auth can-i get pods -n production
+```
+
+**Q64. What does the AKS workload identity Pod label actually do?**
+
+**Spoken answer:** "The label azure.workload.identity/use: true is used by the workload identity admission webhook to mutate eligible Pods for federated token projection. The Pod must also use the correct annotated ServiceAccount and match an Entra federated credential. I would verify that the label is on the Pod template, not only the Deployment's top-level metadata. I would restart Pods if required for corrected admission configuration."
+
+**Q65. How would you deliver PostgreSQL credentials for a Kubernetes-hosted database?**
+
+**Spoken answer:** "In our project PostgreSQL is deployed to Kubernetes through Helm, not created as an Azure managed database through Terraform. Its credentials are supplied through a Kubernetes Secret referenced by the PostgreSQL chart, with Sealed Secrets used for Git-safe encrypted manifests. I would avoid storing the plaintext password in Terraform configuration or Helm values committed to Git. I would check Secret references, key names, namespace and application connectivity."
+
+**Q66. How would you handle a managed Azure database password created by Terraform?**
+
+**Spoken answer:** "I would prefer Entra-based passwordless authentication when the database service and application support it. If a password is required, I would use an approved secret workflow such as Key Vault and avoid committing or printing credentials in source code or pipeline logs. I would treat Terraform state as sensitive because some secret values may still enter state even when expressions are marked sensitive. I would restrict backend access and implement rotation and recovery procedures."
+
+### Batch 6 extension — autoscaling, reliability and node upgrades
+
+**Q67. What exactly triggers HPA scale-out?**
+
+**Spoken answer:** "HPA uses supported metrics, such as CPU utilization relative to Pod CPU requests, to adjust the desired replica count. It does not create additional worker-node capacity. I would ensure CPU requests are realistic and scale limits fit service requirements. If new Pods remain Pending, I would inspect scheduling and Cluster Autoscaler separately."
+
+**Q68. Why can an HPA-created Pod remain Pending after Cluster Autoscaler runs?**
+
+**Spoken answer:** "Autoscaler only helps if an eligible node pool can supply a node capable of hosting the Pod. A nodeSelector mismatch, untolerated taint, insufficient per-node resources or maximum node count can block scheduling. I would inspect Pod events and the targeted node pool before raising limits. Adding capacity blindly could increase cost without resolving placement."
+
+**Q69. When would you configure separate Cluster Autoscaler limits per node pool?**
+
+**Spoken answer:** "Different node pools serve workloads with different cost and resilience profiles. I would set conservative min/max limits for CPU-intensive processing while keeping adequate baseline capacity for critical application and system pools. I would also account for zone resilience and upgrade headroom. Limits must be managed through the infrastructure configuration and validated against subscriptions' quota and subnet availability."
+
+**Q70. How would you use a PodDisruptionBudget safely?**
+
+**Spoken answer:** "A PDB protects a minimum healthy application capacity during voluntary disruptions such as node drains. I would choose minAvailable or maxUnavailable based on actual replica count and business availability needs. A PDB cannot prevent all involuntary failures, and an overly strict PDB can block planned upgrades. I would verify disruptionsAllowed before maintenance."
+
+**Q71. Why can a zone-redundant node pool still have an outage during zone failure?**
+
+**Spoken answer:** "Nodes being distributed across zones does not mean application replicas are distributed evenly. It also does not guarantee the surviving zones have spare capacity. I would combine multi-zone pools, topology spread constraints, adequate requests and application replicas with realistic failover capacity. I would test availability expectations rather than assume a zero-outage guarantee."
+
+**Q72. What are maxUnavailable and maxSurge for a Deployment with five replicas?**
+
+**Spoken answer:** "For maxUnavailable one, Kubernetes may temporarily allow only four available replicas during a rolling update. maxSurge two permits up to seven total Pods while updating a desired five-replica Deployment. If we must preserve five available replicas through a healthy rollout, I would set maxUnavailable zero and ensure capacity for surge Pods. Readiness probes must reflect actual application readiness."
+
+### Batch 7 extension — incident response and deployment troubleshooting
+
+**Q73. What is the first diagnostic step when a Pod is stuck Pending?**
+
+**Spoken answer:** "I would describe the Pod and inspect scheduling events to identify the actual constraint. Common causes include insufficient allocatable CPU or memory, missing node labels, untolerated taints and storage binding. I would compare the scheduling rules against eligible nodes and node-pool capacity. I would fix the declared configuration rather than force-schedule the Pod."
+
+```bash
+kubectl describe pod <pod> -n <namespace>
+kubectl get nodes --show-labels
+```
+
+**Q74. How do readiness, liveness and startup probes differ?**
+
+**Spoken answer:** "Readiness determines whether a Pod should receive Service traffic. Liveness determines when a container should be restarted because it is unhealthy, while a startup probe allows slow-starting applications extra time before the other applicable probes take effect. I would use independent, meaningful endpoints supported by the application. Misconfigured probes can create false outages during otherwise healthy deployments."
+
+**Q75. Why should you use kubectl logs --previous during CrashLoopBackOff?**
+
+**Spoken answer:** "A repeatedly crashing container may replace the active log context on each restart. The --previous flag retrieves logs from the prior terminated container instance when they are available. I would correlate those logs with Pod events and the last termination reason. That usually gives more useful evidence than trying to exec into a container that has already exited."
+
+**Q76. What is the safe response to ImagePullBackOff during production release?**
+
+**Spoken answer:** "I would inspect image references, tags, registry connectivity and Pod events before changing permissions. If authentication is the issue, I would confirm the kubelet managed identity has the correct scoped ACR pull role. I would keep the known-good application revision available and roll back the failed upgrade when needed. I would validate the exact immutable image digest used for the release."
+
+**Q77. Why might a Pod be OOMKilled even though its CPU is low?**
+
+**Spoken answer:** "CPU and memory are separate resource dimensions. The process can exceed its configured memory limit while using little CPU, causing OOMKilled. I would inspect memory requests and limits, the last termination reason and application behavior. I would address memory sizing or leaks rather than only increasing CPU."
+
+**Q78. How would you handle a Helm change that breaks backend-to-database connectivity?**
+
+**Spoken answer:** "I would inspect the affected Pod events, logs, Service endpoints and database Secret references. I would check whether Helm changed hostnames, ports, credentials or required startup dependencies. For customer-impacting releases I would restore the last known-good version while preserving stateful database data. I would correct the source configuration and test the connection before redeploying."
+
+### Batch 8 extension — enterprise architecture, governance and production release
+
+**Q79. How do you separate Dev and Prod in a reusable Terraform module design?**
+
+**Spoken answer:** "I would keep reusable resource modules separate from environment-specific root configurations and variables. Dev and Prod would use independent state keys or containers, service connections and deployment approvals. The same module code could support different sizing and security settings through inputs. I would review plans independently before applying environment changes."
+
+**Q80. What is the difference between a Terraform saved plan and a fresh plan?**
+
+**Spoken answer:** "A saved plan captures a specific proposed change based on the state and inputs used when it was created. If configuration, state or environment selection changes, I would generate a new plan instead of assuming an earlier artifact is still valid. Production should review and apply the same approved plan artifact when it remains valid. I would never reuse a plan created against an incorrect backend."
+
+**Q81. What should a production approval verify?**
+
+**Spoken answer:** "The approver should validate the target environment, change scope, expected plan or release artifact, security results and rollback procedure. I would enforce production environment checks and protected branches and prevent the initiating engineer from approving their own run where policy requires separation of duties. An approval must not silently override a failed security gate. I would retain evidence of the decision and release outcome."
+
+**Q82. What is the difference between authentication, authorization and network reachability?**
+
+**Spoken answer:** "Authentication proves the caller's identity, authorization determines which actions that identity may perform, and network reachability determines whether the destination can be contacted. WIF can successfully authenticate while a private AKS API remains unreachable. Azure Contributor may authorize Azure resource changes without granting Kubernetes Pod permissions. I would troubleshoot all three separately rather than treat one success as proof of the others."
+
+**Q83. How do you enforce container vulnerability thresholds in CI/CD?**
+
+**Spoken answer:** "I would run container scanning before release and configure explicit severity thresholds that produce a failing pipeline result when policy is violated. The gate should block production by default while allowing only documented, time-limited and authorized exceptions. I would keep an immutable image reference so the approved artifact matches the deployed one. The team should rescan after remediation rather than permanently suppress failures."
+
+**Q84. What does an enterprise-ready Dev-to-Prod promotion pipeline require?**
+
+**Spoken answer:** "I would build and scan an artifact once, then promote the same identified image through approved environments instead of rebuilding different binaries. Deployment configuration would be environment-specific, with isolated credentials, state and scoped service connections. I would use readiness-aware rollout, smoke testing, branch protections and a documented rollback plan. For our project, Dev is the implementation focus and Production remains an architecture target."
+
+
+
+## Comprehensive mock interview — all 15 evaluated scenarios
+
+These scenarios correspond to the completed 15-question mock, with condensed wording and model answers rather than verbatim transcripts. Original scores are included to prioritize revision.
+
+**M1. Node subnet capacity: 45 expected nodes, eight surge nodes, ten spare IPs; can /26 work? (Score: 9/10)**
+
+**Spoken answer:** "The design requires 63 usable node addresses. Azure reserves five addresses in each subnet, so /26 offers only 59 usable IPs and cannot support this peak requirement. A /25 has 123 usable IPs and meets the stated target. I would also validate other subnet consumers and future growth before changing Terraform."
+
+```text
+45 + 8 + 10 = 63 required
+/26: 64 - 5 = 59  (insufficient)
+/25: 128 - 5 = 123 (sufficient)
+```
+
+**M2. HTTPRoute /api returns 503 because backendRefs points to the wrong Service. What do you do? (Score: 8/10)**
+
+**Spoken answer:** "I would check the HTTPRoute backendRefs against the real backend Service name and port. I would inspect the route's Accepted and ResolvedRefs conditions, since a broken reference can prevent routing even if the backend Pods are healthy. I would correct the Helm-managed route and retest the public /api path. I would also verify that Service endpoints are Ready."
+
+```bash
+kubectl describe httproute <route>
+kubectl get svc <backend-service> -o yaml
+```
+
+**M3. An Azure DevOps Microsoft-hosted agent authenticates with WIF but cannot reach a private AKS API. Diagnose. (Score: 9/10)**
+
+**Spoken answer:** "WIF proves the deployment identity but does not create a private network path. A Microsoft-hosted agent normally cannot directly reach a private-only AKS API unless connectivity is explicitly provided. I would use a VNet-connected self-hosted agent or appropriately network-integrated Managed DevOps Pool, with correct private DNS and routing. I would verify TCP 443 access and then Kubernetes authorization."
+
+**M4. The pipeline pushes a new image to ACR, but AKS returns ImagePullBackOff. Why? (Score: 9/10)**
+
+**Spoken answer:** "The pipeline's WIF principal pushes the image, while AKS pulls through its kubelet identity. I would check the image reference, Pod events and the current kubelet identity's ACR permissions. I would assign the correct least-privilege pull role if missing, using AcrPull for a standard RBAC registry or the applicable repository role for ABAC-enabled ACR. I would then recreate or retry the affected Pod and verify the pull."
+
+**M5. An engineer has Azure Contributor but kubectl delete pod reports Forbidden. Why? (Score: 8/10)**
+
+**Spoken answer:** "Azure Contributor authorizes Azure resource actions but does not automatically grant Kubernetes Pod deletion permissions. I would check whether the cluster uses Kubernetes RBAC or AKS Azure RBAC for Kubernetes authorization. With Kubernetes RBAC I would grant only the needed verb and resource in the target namespace using Role and RoleBinding. I would verify the user can perform the intended operation and no more."
+
+```bash
+kubectl auth can-i delete pods -n production
+```
+
+**M6. AKS Workload Identity breaks after the namespace or ServiceAccount changes; AADSTS70021 is returned. (Score: 7/10)**
+
+**Spoken answer:** "The projected OIDC token's subject no longer matches the Entra federated credential. I would check issuer, subject and audience, then update the subject to reflect the actual namespace and ServiceAccount. I would verify the ServiceAccount client-id annotation, Pod identity label and serviceAccountName. Increasing Key Vault RBAC would not fix the failed federation exchange."
+
+**M7. HPA creates replicas but Pods remain Pending despite an active Cluster Autoscaler. (Score: 9/10)**
+
+**Spoken answer:** "HPA increases desired replicas, but the scheduler still needs nodes satisfying the Pod's placement and resource requirements. A hard nodeSelector mismatch or taint constraint can leave Pods Pending even when autoscaling is enabled. I would check events, matching node labels, taints, requests and node-pool maxima. I would fix the scheduling configuration instead of blindly increasing capacity."
+
+**M8. During AKS node upgrade a PDB uses minAvailable 3; only three of four desired replicas are Ready. Can it drain? (Score: 7/10)**
+
+**Spoken answer:** "If only three Pods are Ready and minAvailable is three, the PDB allows zero voluntary disruptions. The upgrade drain must wait until enough additional healthy application capacity is available. I would investigate the NotReady Pod, safely restore or add a Ready replica, and confirm disruptionsAllowed before resuming. I would avoid a forced drain that can breach the availability floor."
+
+**M9. New Helm deployment produces CrashLoopBackOff with exit code 1. What is your response? (Score: 8/10)**
+
+**Spoken answer:** "I would examine Pod events, container last state and previous logs for the failed process. Exit code 1 often points to an application startup failure such as invalid environment configuration or dependency issues, though logs are required to confirm. I would roll back the faulty release if users are affected, verify service recovery and correct the source configuration. I would then redeploy through the normal approval process."
+
+```bash
+kubectl describe pod <pod>
+kubectl logs <pod> --previous
+helm rollback <release> <revision> --wait
+```
+
+**M10. A FastAPI container is OOMKilled at a 512Mi limit. How do you respond? (Score: 8/10)**
+
+**Spoken answer:** "OOMKilled indicates the container exceeded available memory, commonly its configured limit. I would inspect the termination reason, memory requests and limits, and whether application behavior or a leak explains the increase. Requests influence placement; limits constrain runtime memory, so increasing requests alone does not necessarily prevent OOMKilled. I would size the workload responsibly and validate node capacity before a Helm change."
+
+**M11. Production Terraform uses a Production WIF connection but accidentally reads Dev remote state. What is the safe action? (Score: 7/10)**
+
+**Spoken answer:** "I would block apply immediately because the unexpected plan is not trustworthy. WIF authenticates the Azure principal, while Terraform's backend storage account, container and key determine which state is loaded. I would correct the Production backend, run init -reconfigure and generate a new reviewed plan without migrating Dev state. I would enforce state-container RBAC isolation, branch protections and independent Production approval."
+
+**M12. Design system, app and compute-intensive AKS node pools that tolerate zone failure. (Score: 8/10)**
+
+**Spoken answer:** "I would separate critical system Pods, general application Pods and CPU-intensive workers into appropriate node pools. Node labels and required affinity direct scheduling, while taints and tolerations strengthen isolation. I would spread replicas across available zones and verify that surviving zones have enough capacity. HPA and per-pool Cluster Autoscaler limits would handle application demand without uncontrolled cost."
+
+**M13. Frontend and backend Pods run on different Azure CNI Overlay nodes; Service DNS calls time out. (Score: 8/10)**
+
+**Spoken answer:** "Azure CNI Overlay assigns Pods separate overlay addresses while nodes retain VNet addresses. CoreDNS resolves the backend Service name to a ClusterIP, and the Service forwards to eligible backend endpoints. I would test DNS resolution, the ClusterIP and a ready Pod IP separately. I would then check Service selectors, EndpointSlices, ports, NetworkPolicies and relevant Azure rules to isolate the failure."
+
+**M14. Three replicas, maxUnavailable 1 and maxSurge 1, replacement takes 90 seconds; business needs three healthy. (Score: 6/10)**
+
+**Spoken answer:** "maxUnavailable one permits availability to fall to two replicas, and maxSurge one allows up to four total Pods during the update. I would use maxUnavailable zero and maxSurge one where capacity permits, keeping all three Ready replicas during a healthy rollout. I would configure realistic readiness and startup probes and a suitable timeout. I would deploy with a version-appropriate Helm rollback-on-failure option and verify the application after release."
+
+**M15. Security scan finds two Critical and five High vulnerabilities; product team requests urgent Production deployment. (Score: 9/10)**
+
+**Spoken answer:** "I would block the release by default because the artifact violates the security gate. I would validate findings with security and development teams and prioritize remediation and rescan. If a genuinely urgent business need warrants an exception, it must be narrow, time-bound, documented and approved by authorized risk owners with compensating controls. I would not permanently disable the gate or bypass the Production approval process."
+
+## Focused retest — all four evaluated scenarios
+
+These four cases were retested after the comprehensive mock. Scores reflect the actual focused-retake evaluation.
+
+**R1. Helm upgrade of a four-replica Deployment times out: maxUnavailable 0, maxSurge 2; old Pods healthy. (Retest: 6/10)**
+
+**Spoken answer:** "maxUnavailable zero requires the rollout controller to preserve four available replicas during an otherwise healthy rollout, while maxSurge two allows up to six total Pods. The new Pods never became Ready, so the Helm wait timeout expired without completing the upgrade. I would inspect Pod events, previous logs and Helm history, then roll back to the prior good revision if required. For future releases, I would enable automatic rollback with Helm 3 --atomic or Helm 4 --rollback-on-failure, with an appropriate timeout."
+
+```bash
+helm history releaseguard-backend
+# Helm 3:
+helm upgrade releaseguard-backend ./helm/backend --atomic --wait --timeout 5m
+```
+
+**R2. Five desired replicas, four Ready, PDB minAvailable 4 and two AKS upgrade surge nodes. (Retest: 7/10)**
+
+**Spoken answer:** "The PDB allows zero voluntary disruptions because the four healthy Pods already equal minAvailable. Node pool maxSurge creates temporary nodes, not additional healthy application Pods. I would restore the unhealthy replica or, if the workload supports it, temporarily scale desired replicas to six and wait for a fifth healthy Pod. I would check disruptionsAllowed before restarting the drain and would not force eviction below the protected floor."
+
+```bash
+kubectl get pdb <name> -o jsonpath='{.status.disruptionsAllowed}'
+kubectl scale deployment/<name> --replicas=6
+```
+
+**R3. Production FastAPI ServiceAccount renamed from backend-sa to api-sa; Entra still has old subject. (Retest: 7/10)**
+
+**Spoken answer:** "The subject no longer matches the service account identified in the AKS OIDC token, so Entra rejects the federation exchange with AADSTS70021. I would configure subject system:serviceaccount:production:api-sa and verify the issuer and api://AzureADTokenExchange audience. I would confirm the ServiceAccount has the correct azure.workload.identity/client-id annotation and the Pod template has its use label and serviceAccountName. Key Vault permissions are not the initial failure."
+
+```text
+Issuer   = actual AKS OIDC issuer URL
+Subject  = system:serviceaccount:production:api-sa
+Audience = api://AzureADTokenExchange
+```
+
+**R4. Production WIF has Dev state-container access and plans unintended deletion. (Retest: 7/10)**
+
+**Spoken answer:** "I would stop the apply and investigate the unexpected deletions before approving anything. Production WIF succeeded because the principal was valid and had broad Dev-container permissions, but Terraform backend selection was still incorrectly configured. I would change the backend to the Production container and key, run terraform init -reconfigure, and create a new reviewed plan. I would prevent recurrence using state-container-scoped permissions, pre-plan backend checks and independent Production approvals."
+
+```bash
+terraform init -reconfigure
+terraform plan -out=tfplan
+terraform show tfplan
+```
+
+
 ## One-page command recall sheet
 
 | Problem | First useful commands or checks |
