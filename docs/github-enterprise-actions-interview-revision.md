@@ -447,65 +447,77 @@ git push origin HEAD:main # should be rejected for no-bypass identity
 ```
 ## Batch 8: Architecture, supply chain, integration and migration
 
-### Q36. How would you ensure required security workflow cannot be removed?
+### Q36. How would you standardize GitHub repository governance across 100 application teams?
 
-**Spoken answer:** I would use organization rulesets to require approved workflows and status checks and protect workflow modifications. I would also restrict the Azure ACR push identity to an approved OIDC trust, and require digest-linked verification at promotion. A reusable workflow reference alone is voluntary and does not guarantee enforcement.
+**Spoken answer:** "I would standardize onboarding through approved repository templates, organization teams, Active rulesets, CODEOWNERS and centrally approved Actions workflows. I would mandate PR reviews, code-owner approvals and passing checks, while providing teams flexibility in non-security implementation details. I would restrict bypass actors and validate adoption across the organization."
 
-**Why/how:** GitHub merge policy, ACR publish permission and AKS artifact admission are distinct controls.
+**Why/how:** An enterprise policy is not equivalent to a repository README recommendation; it must be configured and enforced.
 
-**Minimal configuration / commands:**
-
-```text
-build:\n  needs: [unit-tests, security-scan]
-```
-
-### Q37. What if two GitHub workflows update the same Helm release?
-
-**Spoken answer:** I would place every deployment writer in the same concurrency group, avoiding cancellation of an active Helm upgrade. I would use supported queueing if all runs must be preserved and check candidate freshness before deploy. I would validate Helm status afterward and ensure Azure DevOps is not another uncontrolled writer.
-
-**Why/how:** Concurrency groups only coordinate workflows that opt into the same group.
-
-**Minimal configuration / commands:**
+**Minimal configuration / command:**
 
 ```text
-concurrency:\n  group: releaseguard-dev-backend\n  queue: max
+Organization → Settings → Repository → Rulesets → Active
+Require PR, CODEOWNERS and approved CI checks
 ```
 
-### Q38. How do you ensure Dev and Prod run identical images?
+### Q37. How would you protect the Docker image supply chain and verify provenance?
 
-**Spoken answer:** I would build the image once, scan it, push it to ACR and preserve the registry SHA256 digest with the approved CI run ID. CD would retrieve that evidence from the specified authorized run and deploy repository@sha256:digest without rebuilding. I would compare the live AKS deployment and Pod image identity against the approved digest.
+**Spoken answer:** "I would build a container only after mandatory application and dependency validation, then scan the resulting image with Trivy. I would publish the approved image to ACR by its immutable digest and preserve the CI run, source SHA, security evidence and provenance attestation. Production CD would verify the approved digest and provenance before deploying the exact artifact tested in Dev."
 
-**Why/how:** Source Git SHA, image tag and image digest are different identifiers.
+**Why/how:** Git commit SHA is source identity, image digest is artifact identity, and provenance supports traceability but does not replace security scans.
 
-**Minimal configuration / commands:**
+**Minimal configuration / command:**
 
 ```text
-kubectl get deploy releaseguard-backend -n <namespace> -o jsonpath='{.spec.template.spec.containers[*].image}'
+acrdevsecopsdevci.azurecr.io/releaseguard-backend@sha256:<approved-digest>
+# GitHub Actions: actions/attest with subject-name + subject-digest
 ```
 
-### Q39. How do you execute a secure emergency Production hotfix?
+### Q38. How do GitHub and Azure DevOps work together for ReleaseGuard?
 
-**Spoken answer:** I would create a hotfix branch from the exact currently deployed Production commit rather than unreleased main. I would apply the smallest change, execute security gates and obtain expedited authorized approval before deploying the approved new digest. After verification, I would backmerge or cherry-pick the change to main via review.
+**Spoken answer:** "Our current ReleaseGuard source, Terraform, Helm and Azure Pipelines YAML live in GitHub. Azure DevOps integrates with GitHub for CI triggers and uses its own WIF service connection to authenticate to Azure. I would keep GitHub branch governance independent of Azure deployment authorization, requiring approved PR checks before merge and separate Azure access controls for pipelines."
 
-**Why/how:** Do not rebuild a hotfix from newer unrelated main commits.
+**Why/how:** The GitHub App or source connection authorizes repository access; Azure DevOps WIF authorizes Azure resources. These are separate identities.
 
-**Minimal configuration / commands:**
+**Minimal configuration / command:**
+
+```yaml
+- task: AzureCLI@2
+  inputs:
+    azureSubscription: sc-azure-dev-wif
+    scriptType: bash
+    scriptLocation: inlineScript
+    inlineScript: az account show --output table
+```
+
+### Q39. How do you migrate Azure DevOps CI/CD to GitHub Actions without disrupting Terraform or Helm?
+
+**Spoken answer:** "I would inventory all pipeline stages, Terraform backends, approvals and cloud identities first. I would migrate CI validation before CD, configure GitHub OIDC and protected environments, and use the same existing Azure Blob remote state. I would explicitly disable competing Azure DevOps apply and Helm write permissions before allowing GitHub Actions to deploy and require a reviewed Terraform plan prior to cutover."
+
+**Why/how:** State locking does not guarantee release ownership, and Helm releases must not have two independent deployment writers.
+
+**Minimal configuration / command:**
+
+```bash
+terraform init -input=false
+terraform state list
+terraform plan -input=false -out=tfplan
+# Review plan; enable authorized GitHub apply only after old writer disabled.
+```
+
+### Q40. Design the secure end-to-end enterprise GitHub Actions platform.
+
+**Spoken answer:** "I would enforce organization rulesets, CODEOWNERS and least-privilege teams, then require centrally managed pull-request test and security workflows. CI would test FastAPI and Vite, validate PostgreSQL/API integrations and run SonarQube, Sonatype and Trivy before publishing immutable ACR image digests. I would use protected GitHub environments, workflow-scoped OIDC federation and minimum Azure RBAC for Dev and Production, with controlled Helm concurrency and recovery. I would migrate deployment ownership incrementally from Azure DevOps to GitHub Actions without enabling simultaneous infrastructure writers."
+
+**Why/how:** Governance, CI evidence, image identity, cloud authentication and deployment authorization are independent layers that must all be enforced.
+
+**Minimal configuration / command:**
 
 ```text
-git switch -c hotfix/backend-fix <deployed-prod-commit>
+Protected GitHub PR → Required tests/security → ACR SHA256
+→ Dev AKS smoke tests → Production approval + OIDC → AKS
 ```
 
-### Q40. How do you standardize 100 repositories?
-
-**Spoken answer:** I would use template repositories, least-privilege teams, organization rulesets, CODEOWNERS and centrally approved reusable workflows. I would allow application teams limited customization but keep immutable security requirements independent of local YAML. I would periodically validate bypass permissions and compliance.
-
-**Why/how:** Rulesets and cloud identities must prevent accidental or intentional security bypass.
-
-**Minimal configuration / commands:**
-
-```text
-Organization → Settings → Repository → Rulesets
-```
 ## Part B — 15 strict mock scenarios with corrected answers
 
 **Original scores:** M1 5, M2 6, M3 4, M4 6, M5 4, M6 4, M7 6, M8 6, M9 5, M10 5, M11 7, M12 7, M13 6, M14 7, M15 6. **Total: 84/150 (56%)**. Each question was scored Technical accuracy /4, Practical /3, Clarity & Lead judgment /3.
